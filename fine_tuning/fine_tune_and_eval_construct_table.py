@@ -38,7 +38,7 @@ def get_lists():
     #models = ['meta-llama/Llama-3.2-1B', 'meta-llama/Llama-3.2-3B', 'meta-llama/Llama-3.1-8B']
     models = ['meta-llama/Llama-3.2-1B']
     lrs = [5e-5, 1e-4, 2e-4, 5e-4]
-    adapters = ['lora', 'sift-rand', 'sift-topk', 'super-rand', 'super-wanda', 'supra-rand', 'supra-wanda']
+    adapters = ['lora', 'sift-rand', 'sift-topk', 'super', 'supra-r1', 'supra-r2']
     datasets = ['AddSub', 'MultiArith', 'SingleEq', 'gsm8k', 'AQuA', 'SVAMP']
 
     return models, lrs, adapters, datasets
@@ -147,10 +147,16 @@ def construct_table(seed):
                     print("Already computed...")
                     continue
 
+                supra_lora_r=0
+                if "r1" in adapter:
+                    supra_lora_r = 1
+                if "r2" in adapter:
+                    supra_lora_r = 2
+
                 model, tokenizer = train(base_model=model_name, data_path=data_path, target_modules=target_modules,
                                          eval_step=1000, batch_size=16, micro_batch_size=16,
                                          num_epochs=3, learning_rate=lr, cutoff_len=256,
-                                         val_set_size=120, compile=0, seed=seed,
+                                         val_set_size=120, compile=0, seed=seed, supra_lora_r=supra_lora_r,
                                          adapter_name=adapter.split('-', 1)[0], random_indices='rand' in adapter)
 
                 name_to_acc = {task: 0 for task in datasets}
