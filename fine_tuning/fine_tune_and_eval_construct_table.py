@@ -159,9 +159,8 @@ def construct_table(seed):
                     continue
 
                 lora_params_ratio = 0.5
-                adapter_sec_name = adapter.split('-', 1)[1]
-                if adapter_sec_name != '':
-                    lora_params_ratio = float(adapter_sec_name)
+                if adapter.split('-')[0] == 'supra':
+                    lora_params_ratio = float(adapter.split('-')[1])
 
                 model, tokenizer = train(base_model=model_name, data_path=data_path, target_modules=target_modules,
                                          eval_step=50, save_step=50, batch_size=16, micro_batch_size=16,
@@ -201,4 +200,6 @@ if __name__ == "__main__":
     #eval_avg_table = load_table("eval_avg_table")
     #print_latex_table(eval_table)
 
-    construct_table(args.seed)
+    a = 0
+
+    #construct_table(args.seed)
