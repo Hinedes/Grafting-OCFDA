@@ -183,6 +183,9 @@ def train(
         supports: Optional[Mapping[str, Mapping[str, Iterable[int]]]] = None,
         l_intended: bool = False,
         protocol: str = "B1-OCFDA",
+        use_liger_loss: bool = False,
+        liger_chunk_mem_const: int = 8,
+        ocfda_fast_path: bool = False,
 ):
     if adapter_name not in SUPPORTED_ADAPTERS:
         supported = ", ".join(sorted(SUPPORTED_ADAPTERS))
@@ -197,6 +200,12 @@ def train(
             raise ValueError("B1 OCFDA fixes AdamW with zero weight decay")
         if ocfda_k != 57:
             raise ValueError("B1 OCFDA fixes k=57")
+    if use_liger_loss and compile:
+        raise ValueError(
+            "Liger FLCE with torch.compile has no measured parity; run one or the other"
+        )
+    if ocfda_fast_path and adapter_name != "ocfda":
+        raise ValueError("ocfda_fast_path is only supported for adapter_name='ocfda'")
     if mask_choice is None:
         mask_choice = "random" if random_indices else "super"
     if not (
@@ -466,6 +475,7 @@ def train(
             k=ocfda_k,
             supports=supports,
             verify_supports_against_seed=supports is None,
+            fast_path=ocfda_fast_path,
         )
         verify_zero_graft_noop(model)
     elif adapter_name == "no":
@@ -545,7 +555,17 @@ def train(
     if l_intended:
         data_collator = LIntendedCollator(data_collator)
 
-    trainer = Trainer(
+    trainer_cls = Trainer
+    trainer_kwargs = {}
+    if use_liger_loss:
+        try:
+            from .h01_liger import LigerLossTrainer
+        except ImportError:
+            from h01_liger import LigerLossTrainer
+        trainer_cls = LigerLossTrainer
+        trainer_kwargs["liger_chunk_mem_const"] = liger_chunk_mem_const
+
+    trainer = trainer_cls(
         model=model,
         train_dataset=train_data,
         eval_dataset=val_data,
@@ -578,6 +598,7 @@ def train(
             max_steps=max_steps
         ),
         data_collator=data_collator,
+        **trainer_kwargs,
     )
     if adapter_name in ["sift"]:
         sift.print_trainable_parameters()
@@ -682,6 +703,9 @@ def train(
             "optimizer_name": optimizer_name,
             "l_intended": bool(l_intended),
             "objective": "L-intended" if l_intended else "historical",
+            "use_liger_loss": bool(use_liger_loss),
+            "liger_chunk_mem_const": int(liger_chunk_mem_const) if use_liger_loss else None,
+            "ocfda_fast_path": bool(ocfda_fast_path),
         }
         if adapter_name == "ocfda":
             metadata.update(

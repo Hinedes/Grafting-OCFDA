@@ -30,7 +30,13 @@ def main() -> None:
     parser.add_argument("--val-set-size", type=int, default=120)
     parser.add_argument("--val-split-seed", type=int, default=42)
     parser.add_argument("--warmup-steps", type=int, default=100)
+    parser.add_argument("--max-steps", type=int, default=-1)
     parser.add_argument("--save-model", action="store_true")
+    parser.add_argument("--use-liger-loss", action="store_true",
+                        help="Use Liger FLCE (numerically different; see h01_liger.py).")
+    parser.add_argument("--liger-chunk-mem-const", type=int, default=8)
+    parser.add_argument("--ocfda-fast-path", action="store_true",
+                        help="Use index_add_ OCFDA path; measured faster only with Liger.")
     args = parser.parse_args()
 
     payload = read_support(args.support_json)
@@ -62,6 +68,10 @@ def main() -> None:
         optimizer_name="adamw",
         bf16=True,
         save_model=args.save_model,
+        max_steps=args.max_steps,
+        use_liger_loss=args.use_liger_loss,
+        liger_chunk_mem_const=args.liger_chunk_mem_const,
+        ocfda_fast_path=args.ocfda_fast_path,
     )
 
 
