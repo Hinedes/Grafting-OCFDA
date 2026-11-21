@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""H01 training CLI: explicit supports and L-intended objective.
+
+Thin wrapper around ``fine_tuning.finetune.train``. The historical B1 path is
+unchanged; this entry point opts into the H01 protocol and metadata.
+"""
+
+from __future__ import annotations
+
+import argparse
+
+from fine_tuning.finetune import train
+from fine_tuning.h01_support import read_support
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--model", required=True)
+    parser.add_argument("--revision", default="")
+    parser.add_argument("--train-data", required=True)
+    parser.add_argument("--artifact-manifest", required=True)
+    parser.add_argument("--support-json", required=True)
+    parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--seed", type=int, required=True)
+    parser.add_argument("--lr", type=float, default=5e-4)
+    parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--micro-batch-size", type=int, default=16)
+    parser.add_argument("--epochs", type=int, default=3)
+    parser.add_argument("--cutoff-len", type=int, default=256)
+    parser.add_argument("--val-set-size", type=int, default=120)
+    parser.add_argument("--val-split-seed", type=int, default=42)
+    parser.add_argument("--warmup-steps", type=int, default=100)
+    parser.add_argument("--save-model", action="store_true")
+    args = parser.parse_args()
+
+    payload = read_support(args.support_json)
+    train(
+        base_model=args.model,
+        data_path=args.train_data,
+        output_dir=args.output_dir,
+        adapter_name="ocfda",
+        method_name="h01-importance",
+        model_revision=args.revision,
+        tokenizer_revision=args.revision,
+        support_seed=None,
+        supports=payload["supports"],
+        l_intended=True,
+        protocol="H01-GSELECT",
+        ocfda_geometry=payload["geometry"],
+        ocfda_k=payload["k"],
+        artifact_manifest_path=args.artifact_manifest,
+        batch_size=args.batch_size,
+        micro_batch_size=args.micro_batch_size,
+        num_epochs=args.epochs,
+        learning_rate=args.lr,
+        weight_decay=0.0,
+        cutoff_len=args.cutoff_len,
+        val_set_size=args.val_set_size,
+        val_split_seed=args.val_split_seed,
+        warmup_steps=args.warmup_steps,
+        seed=args.seed,
+        optimizer_name="adamw",
+        bf16=True,
+        save_model=args.save_model,
+    )
+
+
+if __name__ == "__main__":
+    main()

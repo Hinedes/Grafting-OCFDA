@@ -5,7 +5,7 @@ import json
 import os
 from hashlib import sha256
 from importlib.metadata import version
-from typing import List, Optional
+from typing import Iterable, List, Mapping, Optional
 
 import fire
 import torch
@@ -53,6 +53,13 @@ try:
     from .graft_artifact import save_graft
 except ImportError:
     from graft_artifact import save_graft
+
+try:
+    from .h01_objective import LIntendedCollator
+    from .h01_support import canonical_support, support_sha256
+except ImportError:
+    from h01_objective import LIntendedCollator
+    from h01_support import canonical_support, support_sha256
 
 try:
     from .baselines import SIFT
@@ -118,7 +125,7 @@ def train(
         full_ft_checkpoint: str = "",
         model_revision: str = "",
         tokenizer_revision: str = "",
-        support_seed: int = 0,
+        support_seed: Optional[int] = 0,
         ocfda_geometry: str = "aligned",
         ocfda_k: int = 57,
         artifact_manifest_path: str = "",
@@ -171,10 +178,17 @@ def train(
         sparse_exception=[],
         random_indices=False,
         mask_choice=None,
+
+        # H01 opt-in params (defaults preserve the historical B1 path)
+        supports: Optional[Mapping[str, Mapping[str, Iterable[int]]]] = None,
+        l_intended: bool = False,
+        protocol: str = "B1-OCFDA",
 ):
     if adapter_name not in SUPPORTED_ADAPTERS:
         supported = ", ".join(sorted(SUPPORTED_ADAPTERS))
         raise ValueError(f"Unsupported adapter_name={adapter_name!r}. Choose one of: {supported}.")
+    if supports is not None and adapter_name != "ocfda":
+        raise ValueError("explicit supports are only supported for adapter_name='ocfda'")
     if adapter_name == "ocfda":
         target_modules = list(OCFDA_PROJECTIONS)
         if not artifact_manifest_path:
@@ -450,6 +464,8 @@ def train(
             geometry=ocfda_geometry,
             support_seed=support_seed,
             k=ocfda_k,
+            supports=supports,
+            verify_supports_against_seed=supports is None,
         )
         verify_zero_graft_noop(model)
     elif adapter_name == "no":
@@ -523,6 +539,12 @@ def train(
     if training_curve_path:
         trainer_callbacks.append(TrainingCurveCallback(training_curve_path, training_curve_metadata))
 
+    data_collator = transformers.DataCollatorForSeq2Seq(
+        tokenizer, pad_to_multiple_of=8, return_tensors="pt", padding=True
+    )
+    if l_intended:
+        data_collator = LIntendedCollator(data_collator)
+
     trainer = Trainer(
         model=model,
         train_dataset=train_data,
@@ -555,9 +577,7 @@ def train(
 
             max_steps=max_steps
         ),
-        data_collator=transformers.DataCollatorForSeq2Seq(
-            tokenizer, pad_to_multiple_of=8, return_tensors="pt", padding=True
-        ),
+        data_collator=data_collator,
     )
     if adapter_name in ["sift"]:
         sift.print_trainable_parameters()
@@ -621,6 +641,24 @@ def train(
         if adapter_name == "ocfda" and artifact_manifest is not None:
             with open(os.path.join(output_dir, "artifact_manifest.json"), "wb") as manifest_file:
                 manifest_file.write(manifest_bytes)
+        support_hash = None
+        if supports is not None:
+            body = getattr(model, "model", None)
+            support_layers = getattr(body, "layers", None)
+            if support_layers is None:
+                support_layers = getattr(getattr(body, "decoder", None), "layers", None)
+            if support_layers is None:
+                raise RuntimeError("cannot resolve model layers for support hashing")
+            support_payload = canonical_support(
+                model.ocfda_supports,
+                num_layers=len(support_layers),
+                hidden_size=int(model.config.hidden_size),
+                intermediate_size=int(model.config.intermediate_size),
+                k=int(ocfda_k),
+                geometry=ocfda_geometry,
+            )
+            support_hash = support_sha256(support_payload)
+
         metadata = {
             "format_version": 1,
             "method": method_name or adapter_name,
@@ -642,13 +680,17 @@ def train(
             "training_seed": int(seed),
             "weight_decay": float(weight_decay),
             "optimizer_name": optimizer_name,
+            "l_intended": bool(l_intended),
+            "objective": "L-intended" if l_intended else "historical",
         }
         if adapter_name == "ocfda":
             metadata.update(
                 {
-                    "protocol": "B1-OCFDA",
+                    "protocol": protocol,
                     "geometry": ocfda_geometry,
-                    "support_seed": int(support_seed),
+                    "support_seed": None if support_seed is None else int(support_seed),
+                    "support_source": "explicit" if supports is not None else "seed",
+                    "support_sha256": support_hash,
                     "ocfda_k": int(ocfda_k),
                     "ocfda_trainable_scalars": int(model.optimizer_trainable_params),
                     "ocfda_supports": model.ocfda_supports,
