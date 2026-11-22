@@ -52,6 +52,19 @@ def _run_generation(model, inputs, tokenizer, num_beams: int, max_new_tokens: in
             model.config.use_cache = previous_use_cache
 
 
+DECODE_BACKENDS = ("reference", "gperf")
+
+
+def _generate_batch(model, inputs, tokenizer, num_beams: int, max_new_tokens: int, decode_backend: str = "reference"):
+    """Batched generation. "reference" is the unmodified path; "gperf" is the opt-in G-PERF backend, which itself
+    falls back to the reference path for any request outside its validated envelope."""
+    if decode_backend == "reference":
+        return _run_generation(model, inputs, tokenizer, num_beams, max_new_tokens)
+    from .gperf.backend import decoder_for
+
+    return decoder_for(model).generate(inputs, tokenizer, num_beams, max_new_tokens, _run_generation)
+
+
 def eval_model(
     dataset_name: str,
     model,
@@ -64,7 +77,10 @@ def eval_model(
     progress_path: Optional[str] = None,
     resume_progress: bool = True,
     generation_batch_size: int = 1,
+    decode_backend: str = "reference",
 ) -> float:
+    if decode_backend not in DECODE_BACKENDS:
+        raise ValueError(f"decode_backend must be one of {DECODE_BACKENDS}, got {decode_backend!r}")
     device = _model_device(model)
 
     def generate(instruction: str, input_text: Optional[str] = None) -> str:
@@ -128,7 +144,7 @@ def eval_model(
                     ]
                     inputs = tokenizer(prompts, return_tensors="pt", padding=True)
                     inputs = {name: tensor.to(device) for name, tensor in inputs.items()}
-                    output = _run_generation(model, inputs, tokenizer, num_beams, max_new_tokens)
+                    output = _generate_batch(model, inputs, tokenizer, num_beams, max_new_tokens, decode_backend)
                     for row, index in enumerate(chunk):
                         decoded = tokenizer.decode(output.sequences[row], skip_special_tokens=True)
                         record(index, _response_from_decoded(decoded), progress)

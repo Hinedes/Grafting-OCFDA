@@ -88,7 +88,13 @@ def _as_support_tensor(support: Iterable[int], device: torch.device) -> torch.Te
 class OCFDALinear(nn.Module):
     """A frozen linear layer plus a sparse row/column delta."""
 
-    def __init__(self, base_layer: nn.Linear, projection: str, support: Iterable[int]) -> None:
+    def __init__(
+        self,
+        base_layer: nn.Linear,
+        projection: str,
+        support: Iterable[int],
+        fast_path: bool = False,
+    ) -> None:
         super().__init__()
         if projection not in OCFDA_PROJECTIONS:
             raise ValueError(f"Unsupported OCFDA projection: {projection}")
@@ -126,6 +132,9 @@ class OCFDALinear(nn.Module):
         )
         self.graft_delta._ocfda_owned = True
         self.graft_enabled = True
+        # Measured in H01, 20 steps: -25.9 ms/step under Liger FLCE,
+        # +77 ms/step under eager CE. Default stays on the exact path.
+        self.fast_path = bool(fast_path)
 
     def forward(self, input: torch.Tensor) -> torch.Tensor:
         result = F.linear(input, self.weight, self.bias)
@@ -135,6 +144,19 @@ class OCFDALinear(nn.Module):
         # ROCm tensors use PyTorch's ``cuda`` device type for the HIP-compatible API.
         autocast_off = torch.autocast(device_type="cuda", enabled=False) if input.device.type == "cuda" else nullcontext()
         with autocast_off:
+            if self.fast_path:
+                if self.projection in {"gate_proj", "up_proj"}:
+                    delta_input = input.to(dtype=self.graft_delta.dtype)
+                    selected_delta = torch.matmul(delta_input, self.graft_delta.transpose(0, 1))
+                    selected_delta = selected_delta.to(dtype=result.dtype)
+                    return result.index_add_(-1, self.graft_support, selected_delta)
+
+                selected_input = input.index_select(-1, self.graft_support).to(
+                    dtype=self.graft_delta.dtype
+                )
+                selected_delta = F.linear(selected_input, self.graft_delta).to(dtype=result.dtype)
+                return result + selected_delta
+
             delta_input = input.to(dtype=self.graft_delta.dtype)
             if self.projection in {"gate_proj", "up_proj"}:
                 selected_delta = torch.matmul(delta_input, self.graft_delta.transpose(0, 1))
@@ -191,6 +213,7 @@ def get_ocfda_model(
     k: int = OCFDA_DEFAULT_K,
     supports: Optional[Mapping[str, Mapping[str, Iterable[int]]]] = None,
     verify_supports_against_seed: bool = True,
+    fast_path: bool = False,
 ) -> nn.Module:
     """Attach OCFDA to every Llama MLP Gate/Up/Down projection.
 
@@ -247,7 +270,12 @@ def get_ocfda_model(
             base_layer = getattr(mlp, projection, None)
             if base_layer is None:
                 raise ValueError(f"Layer {layer_index} has no {projection} projection")
-            wrapper = OCFDALinear(base_layer, projection, supports[str(layer_index)][projection])
+            wrapper = OCFDALinear(
+                base_layer,
+                projection,
+                supports[str(layer_index)][projection],
+                fast_path=fast_path,
+            )
             setattr(mlp, projection, wrapper)
             wrappers.append(wrapper)
 

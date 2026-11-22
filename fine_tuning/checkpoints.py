@@ -18,14 +18,17 @@ from dense_plus_sparse_linear_plus_lora import get_dense_plus_sparse_plus_lora_m
 try:
     from .artifacts import sha256_file, sha256_tree
     from .graft_artifact import load_graft
+    from .h01_support import canonical_support, support_sha256
     from .ocfda import get_ocfda_model
 except ImportError:
     from artifacts import sha256_file, sha256_tree
     from graft_artifact import load_graft
+    from h01_support import canonical_support, support_sha256
     from ocfda import get_ocfda_model
 
 METADATA_NAME = "supertuning_config.json"
 B1_PROTOCOL = "B1-OCFDA"
+H01_PROTOCOL = "H01-GSELECT"
 B1_MODEL_ID = "meta-llama/Llama-3.2-1B"
 B1_MODEL_REVISION = "5d853ed7d16ac794afa8f5c9c7f59f4e9c950954"
 B1_SUPERTUNING_COMMIT = "3e961f0bb7ca49417f3804d7a61b24af58fab21d"
@@ -176,6 +179,56 @@ def _validate_loaded_adapter(model, state: dict[str, torch.Tensor], markers: tup
     model.load_state_dict(state, strict=False)
 
 
+def _validate_h01_metadata(metadata: dict[str, Any]) -> None:
+    support_hash = metadata.get("support_sha256")
+    try:
+        valid_hash = (
+            isinstance(support_hash, str)
+            and len(support_hash) == 64
+            and int(support_hash, 16) >= 0
+        )
+    except (TypeError, ValueError):
+        valid_hash = False
+    if (
+        metadata.get("method") != "h01-importance"
+        or metadata.get("geometry") != "aligned"
+        or metadata.get("target_modules") != ["gate_proj", "up_proj", "down_proj"]
+        or metadata.get("ocfda_k") != B1_OCFDA_K
+        or metadata.get("support_source") != "explicit"
+        or metadata.get("support_seed") is not None
+        or not valid_hash
+        or metadata.get("l_intended") is not True
+        or metadata.get("optimizer_name") != "adamw"
+        or metadata.get("weight_decay") != 0.0
+        or metadata.get("bf16") is not True
+        or not isinstance(metadata.get("training_seed"), int)
+    ):
+        raise RuntimeError("H01 checkpoint OCFDA metadata does not match the frozen protocol")
+
+
+def _verify_h01_support_hash(model: Any, metadata: dict[str, Any]) -> None:
+    body = getattr(model, "model", None)
+    layers = getattr(body, "layers", None)
+    if layers is None:
+        layers = getattr(getattr(body, "decoder", None), "layers", None)
+    if layers is None:
+        raise RuntimeError("cannot resolve model layers for H01 support verification")
+    payload = canonical_support(
+        model.ocfda_supports,
+        num_layers=len(layers),
+        hidden_size=int(model.config.hidden_size),
+        intermediate_size=int(model.config.intermediate_size),
+        k=int(metadata["ocfda_k"]),
+        geometry=metadata["geometry"],
+    )
+    actual = support_sha256(payload)
+    if actual != metadata.get("support_sha256"):
+        raise RuntimeError(
+            f"H01 support hash mismatch: metadata={metadata.get('support_sha256')} "
+            f"reconstructed={actual}"
+        )
+
+
 def load_checkpoint(
     checkpoint_dir: str,
     base_model: Optional[str] = None,
@@ -193,8 +246,8 @@ def load_checkpoint(
     metadata = load_metadata(checkpoint_dir)
     adapter_name = metadata.get("adapter_name")
     method = metadata.get("method", adapter_name)
-    if adapter_name == "ocfda" and metadata.get("protocol") != B1_PROTOCOL:
-        raise RuntimeError("OCFDA checkpoints require the frozen B1 protocol metadata")
+    if adapter_name == "ocfda" and metadata.get("protocol") not in {B1_PROTOCOL, H01_PROTOCOL}:
+        raise RuntimeError("OCFDA checkpoints require B1 or H01 protocol metadata")
     _validate_b1_provenance(metadata, checkpoint_dir, base_model)
     base_model = base_model or metadata.get("base_model")
     if not base_model:
@@ -256,32 +309,42 @@ def load_checkpoint(
             state = _load_adapter_state(checkpoint_dir)
             _validate_loaded_adapter(model, state, ("values", "indices", "lora_A", "lora_B"))
         elif adapter_name == "ocfda":
-            if (
-                metadata.get("method") not in {"ocfda-aligned", "ocfda-independent"}
-                or metadata.get("geometry")
-                != ("aligned" if metadata.get("method") == "ocfda-aligned" else "independent")
-                or metadata.get("target_modules") != ["gate_proj", "up_proj", "down_proj"]
-                or metadata.get("ocfda_k") != B1_OCFDA_K
-                or int(metadata.get("support_seed", -1)) not in B1_OCFDA_SUPPORT_SEEDS
-                or int(metadata.get("training_seed", -1)) not in B1_OCFDA_TRAINING_SEEDS
-                or metadata.get("optimizer_name") != "adamw"
-                or metadata.get("weight_decay") != 0.0
-                or metadata.get("bf16") is not True
-            ):
-                raise RuntimeError("B1 checkpoint OCFDA metadata does not match the frozen protocol")
+            protocol = metadata.get("protocol")
+            if protocol == B1_PROTOCOL:
+                if (
+                    metadata.get("method") not in {"ocfda-aligned", "ocfda-independent"}
+                    or metadata.get("geometry")
+                    != ("aligned" if metadata.get("method") == "ocfda-aligned" else "independent")
+                    or metadata.get("target_modules") != ["gate_proj", "up_proj", "down_proj"]
+                    or metadata.get("ocfda_k") != B1_OCFDA_K
+                    or int(metadata.get("support_seed", -1)) not in B1_OCFDA_SUPPORT_SEEDS
+                    or int(metadata.get("training_seed", -1)) not in B1_OCFDA_TRAINING_SEEDS
+                    or metadata.get("optimizer_name") != "adamw"
+                    or metadata.get("weight_decay") != 0.0
+                    or metadata.get("bf16") is not True
+                ):
+                    raise RuntimeError("B1 checkpoint OCFDA metadata does not match the frozen protocol")
+                support_seed = int(metadata["support_seed"])
+            elif protocol == H01_PROTOCOL:
+                _validate_h01_metadata(metadata)
+                support_seed = None
+            else:
+                raise RuntimeError("OCFDA checkpoint has an unknown protocol")
             model = get_ocfda_model(
                 model,
                 geometry=metadata["geometry"],
-                support_seed=int(metadata["support_seed"]),
+                support_seed=support_seed,
                 k=int(metadata["ocfda_k"]),
                 supports=metadata.get("ocfda_supports"),
-                verify_supports_against_seed=metadata.get("protocol") == B1_PROTOCOL,
+                verify_supports_against_seed=protocol == B1_PROTOCOL,
             )
             if metadata.get("ocfda_trainable_scalars") != model.optimizer_trainable_params:
                 raise RuntimeError("Checkpoint OCFDA budget does not match the reconstructed adapter")
-            if metadata.get("protocol") == B1_PROTOCOL:
+            if protocol == H01_PROTOCOL:
+                _verify_h01_support_hash(model, metadata)
+            if protocol == B1_PROTOCOL:
                 _validate_b1_host_metadata(metadata)
-            load_graft(model, checkpoint_dir, strict_b1=metadata.get("protocol") == B1_PROTOCOL)
+            load_graft(model, checkpoint_dir, strict_b1=protocol == B1_PROTOCOL)
         elif adapter_name == "rosa":
             from .rosa.rosa.scheduler import RosaScheduler  # noqa: F401
             from .rosa.rosa_adapter import get_rosa_model

@@ -1,0 +1,24 @@
+# Validated environment for the opt-in G-PERF decode backend (--decode_backend gperf); see GPERF_FINAL_REPORT.md.
+# The project's own dependency pins (torch<2.7) serve training/B1 and are deliberately unchanged, so install this
+# into a SEPARATE virtual environment and install the project without dependency resolution:
+#   python -m venv .venv-gperf && . .venv-gperf/bin/activate
+#   python -m pip install -r requirements-gperf.txt
+#   python -m pip install --no-deps -e .
+# Hardware validated: NVIDIA RTX 5070 Ti (compute capability 12.0), driver 610.88, CUDA 12.8, Linux/WSL2, Python 3.10.
+# Anything else makes the backend take the unmodified reference path (fine_tuning/gperf/compat.py).
+--extra-index-url https://download.pytorch.org/whl/cu128
+torch==2.11.0+cu128
+triton==3.6.0
+transformers==4.48.3
+accelerate>=1.3,<1.4
+datasets>=3.2,<3.3
+fire>=0.7,<0.8
+numpy>=1.26,<3
+pandas>=2.2,<2.3
+peft>=0.14,<0.15
+protobuf>=5,<6
+safetensors>=0.5,<0.6
+scipy>=1.12,<2
+sentencepiece>=0.2,<0.3
+tqdm>=4.66,<5
+pytest>=8.3,<9
