@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 import json
 import os
 
@@ -28,6 +29,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max_new_tokens", type=int, default=256)
     parser.add_argument("--num_beams", type=int, default=4)
     parser.add_argument("--generation_batch_size", type=int, default=1)
+    parser.add_argument(
+        "--decode_backend",
+        choices=["reference", "gperf"],
+        default="reference",
+        help="'gperf' is the opt-in G-PERF backend (batched generation only; this process then enables "
+        "deterministic algorithms, 1 CPU intra-op thread and fill_uninitialized_memory=False for its duration).",
+    )
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument(
         "--resume_progress",
@@ -64,6 +72,35 @@ def main() -> None:
     )
 
     scores = {}
+    if args.decode_backend == "gperf":
+        import torch
+
+        from .gperf.process import evaluator_process
+
+        torch.use_deterministic_algorithms(True)
+        torch.backends.cuda.matmul.allow_tf32 = False
+        torch.backends.cudnn.allow_tf32 = False
+        backend_scope = evaluator_process()
+    else:
+        backend_scope = nullcontext()
+    with backend_scope:
+        _evaluate_all(args, model, tokenizer, output_dir, dataset_dir, resume_progress, scores)
+    scores["Average"] = sum(scores.values()) / len(scores)
+
+    result = {"checkpoint": args.checkpoint, "metadata": metadata, "accuracy": scores}
+    if args.decode_backend == "gperf":  # the default path's output is unchanged
+        from .gperf.backend import decoder_for
+
+        result["decode_backend"] = args.decode_backend
+        result["gperf_stats"] = dict(decoder_for(model).stats)
+    result_path = os.path.join(output_dir, "accuracy.json")
+    with open(result_path, "w", encoding="utf-8") as result_file:
+        json.dump(result, result_file, indent=2, sort_keys=True)
+    print(json.dumps(scores, indent=2, sort_keys=True))
+    print("Wrote", result_path)
+
+
+def _evaluate_all(args, model, tokenizer, output_dir, dataset_dir, resume_progress, scores) -> None:
     for dataset in (item.strip() for item in args.datasets.split(",") if item.strip()):
         progress_path = os.path.join(output_dir, f"{dataset}.jsonl")
         if not resume_progress and os.path.exists(progress_path) and os.path.getsize(progress_path) > 0:
@@ -80,15 +117,8 @@ def main() -> None:
             progress_path=progress_path,
             resume_progress=resume_progress,
             generation_batch_size=args.generation_batch_size,
+            decode_backend=args.decode_backend,
         )
-    scores["Average"] = sum(scores.values()) / len(scores)
-
-    result = {"checkpoint": args.checkpoint, "metadata": metadata, "accuracy": scores}
-    result_path = os.path.join(output_dir, "accuracy.json")
-    with open(result_path, "w", encoding="utf-8") as result_file:
-        json.dump(result, result_file, indent=2, sort_keys=True)
-    print(json.dumps(scores, indent=2, sort_keys=True))
-    print("Wrote", result_path)
 
 
 if __name__ == "__main__":

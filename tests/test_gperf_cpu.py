@@ -1,0 +1,340 @@
+"""CPU contract tests for the opt-in G-PERF decode backend (run in CI; no CUDA needed).
+
+Ported from the G-PERF CPU gates. Mutation tests reproduce known defects and require the contract test to fail.
+"""
+
+from contextlib import contextmanager
+from unittest.mock import patch
+
+import pytest
+import torch
+import transformers
+from transformers.cache_utils import DynamicCache
+
+from fine_tuning.gperf import compat, graft_colwrite, kv_fused, process, scorer
+from fine_tuning.gperf import segmented as sd
+
+HF_4483 = pytest.mark.skipif(transformers.__version__ != "4.48.3", reason="segment split pinned to transformers 4.48.3")
+
+
+# ---------------------------------------------------------------- T4 segmented split (tiny random Llama, FP32)
+
+def _tiny():
+    from transformers import LlamaConfig
+    from transformers.models.llama.modeling_llama import LlamaForCausalLM
+
+    torch.manual_seed(0)
+    cfg = LlamaConfig(vocab_size=97, hidden_size=64, intermediate_size=128, num_hidden_layers=2,
+                      num_attention_heads=4, num_key_value_heads=2, head_dim=16, max_position_embeddings=64,
+                      attn_implementation="sdpa")
+    return LlamaForCausalLM(cfg).eval()
+
+
+def _step(model, rows=3, past=5, mask=True):
+    torch.manual_seed(1)
+    cfg = model.config
+    h = torch.randn(rows, 1, cfg.hidden_size)
+    cos, sin = model.model.rotary_emb(h, torch.full((rows, 1), past))
+    caches = []
+    for _ in range(2):
+        c = DynamicCache()
+        for i in range(cfg.num_hidden_layers):
+            g = torch.Generator().manual_seed(10 + i)
+            c.update(torch.randn(rows, cfg.num_key_value_heads, past, cfg.head_dim, generator=g),
+                     torch.randn(rows, cfg.num_key_value_heads, past, cfg.head_dim, generator=g), i)
+        caches.append(c)
+    m = None
+    if mask:
+        m = torch.zeros(rows, 1, 1, past + 1)
+        m[0, :, :, :2] = torch.finfo(torch.float32).min
+    return h, (cos, sin), torch.tensor([past]), m, caches
+
+
+def _split(layer, h, pe, cpos, mask, cache):
+    cos, sin = pe
+    q, k, v = sd.seg1(layer, h, cos, sin)
+    a = sd.attention_middle(layer, q, k, v, h.shape[:-1], cos, sin, cache, cpos, mask,
+                            {"position_ids": None, "output_attentions": False, "use_cache": True})
+    return sd.seg2(layer, a, h)
+
+
+@HF_4483
+def test_segment_split_equals_layer_forward():
+    model = _tiny()
+    for use_mask in (True, False):
+        h, pe, cpos, mask, (c_ref, c_seg) = _step(model, mask=use_mask)
+        for layer in model.model.layers:
+            ref = layer(h, attention_mask=mask, past_key_value=c_ref, use_cache=True, cache_position=cpos,
+                        position_embeddings=pe)[0]
+            got = _split(layer, h, pe, cpos, mask, c_seg)
+            i = layer.self_attn.layer_idx
+            assert torch.equal(ref, got)
+            assert torch.equal(c_ref.key_cache[i], c_seg.key_cache[i])
+            assert torch.equal(c_ref.value_cache[i], c_seg.value_cache[i])
+
+
+def _attention_via_registry():
+    from transformers.models.llama import modeling_llama
+
+    model = _tiny()
+    calls = {"n": 0}
+    original = modeling_llama.ALL_ATTENTION_FUNCTIONS["sdpa"]
+
+    def counting(*a, **kw):
+        calls["n"] += 1
+        return original(*a, **kw)
+
+    h, pe, cpos, mask, (_, c) = _step(model)
+    with patch.dict(modeling_llama.ALL_ATTENTION_FUNCTIONS, {"sdpa": counting}):
+        _split(model.model.layers[0], h, pe, cpos, mask, c)
+    assert calls["n"] == 1
+
+
+@HF_4483
+def test_attention_resolved_through_registry():
+    _attention_via_registry()
+
+
+@HF_4483
+def test_mutation_direct_import_attention_is_detected():
+    from transformers.integrations.sdpa_attention import sdpa_attention_forward
+
+    with patch.object(sd, "resolve_attention", lambda attn, kw: sdpa_attention_forward):
+        with pytest.raises(AssertionError):
+            _attention_via_registry()
+
+
+def _cache_slot_contract():
+    k = torch.randn(2, 2, 1, 4)
+    c = DynamicCache()
+    assert not sd.cache_slot_ready(c, 0)
+    c.update(k, k.clone(), 0)
+    assert c.key_cache[0] is k  # the aliasing hazard the guard exists for
+    assert sd.cache_slot_ready(c, 0) and not sd.cache_slot_ready(c, 1)
+    c2 = DynamicCache()
+    c2.update(k, k.clone(), 2)
+    assert c2.key_cache[0] == [] and not sd.cache_slot_ready(c2, 0) and sd.cache_slot_ready(c2, 2)
+    assert not sd.cache_slot_ready((), 0)
+
+
+def test_cache_slot_contract():
+    _cache_slot_contract()
+
+
+def test_mutation_no_cache_slot_guard_is_detected():
+    with patch.object(sd, "cache_slot_ready", lambda cache, i: True):
+        with pytest.raises(AssertionError):
+            _cache_slot_contract()
+
+
+@HF_4483
+def test_segmented_scope_falls_back_and_restores():
+    model = _tiny()
+    block = sd.SegmentedDecode(model)
+    tok = torch.tensor([[5, 6, 7, 8]])
+    with torch.no_grad():
+        ref = model(tok, use_cache=True)
+        with block.scope():
+            got = model(tok, use_cache=True)
+        nxt = torch.tensor([[9]])
+        step_ref = model(nxt, past_key_values=ref.past_key_values, use_cache=True).logits
+        with block.scope():
+            step_got = model(nxt, past_key_values=got.past_key_values, use_cache=True).logits
+    assert torch.equal(ref.logits, got.logits) and torch.equal(step_ref, step_got)
+    n = len(model.model.layers)
+    assert dict(block.fallbacks) == {"not_decode": n, "uncaptured_rows": n}
+    assert all("forward" not in layer.__dict__ for layer in model.model.layers)
+    with pytest.raises(RuntimeError):
+        with block.scope():
+            with block.scope():
+                pass
+    assert all("forward" not in layer.__dict__ for layer in model.model.layers)
+
+
+@HF_4483
+def test_fingerprint_refuses_non_graft_mlp():
+    assert sd.fingerprint(_tiny().model.layers[0]) is None
+
+
+# ---------------------------------------------------------------- lazy fused K/V reorder + append
+
+@contextmanager
+def _fused():
+    with patch.object(DynamicCache, "reorder_cache", kv_fused.lazy_reorder), \
+            patch.object(DynamicCache, "update", kv_fused.fused_update):
+        yield
+
+
+def _kv_build(seed):
+    g = torch.Generator().manual_seed(seed)
+    c = DynamicCache()
+    for i in (0, 2):
+        c.update(torch.randn(4, 2, 5, 3, generator=g), torch.randn(4, 2, 5, 3, generator=g), i)
+    return c
+
+
+def _kv_script(c, ctx, steps):
+    g = torch.Generator().manual_seed(7)
+    with ctx():
+        for kind, arg in steps:
+            if kind == "reorder":
+                c.reorder_cache(torch.tensor(arg))
+            else:
+                for i in arg:
+                    c.update(torch.randn(4, 2, 1, 3, generator=g), torch.randn(4, 2, 1, 3, generator=g), i)
+        kv_fused.materialize(c)
+    return c
+
+
+KV_STEPS = [("reorder", [1, 1, 0, 3]), ("update", [0, 2]), ("reorder", [3, 2, 1, 0]), ("update", [0, 2]),
+            ("reorder", [0, 0, 0, 0]), ("reorder", [2, 3, 3, 1]), ("update", [0]), ("reorder", [1, 0, 2, 3]),
+            ("update", [0, 2]), ("reorder", [3, 1, 2, 0])]
+
+
+def _kv_matches_original():
+    ref = _kv_script(_kv_build(1), contextmanager(lambda: (yield)), KV_STEPS)
+    got = _kv_script(_kv_build(1), _fused, KV_STEPS)
+    assert ref._seen_tokens == got._seen_tokens
+    for x, y in zip(ref.key_cache + ref.value_cache, got.key_cache + got.value_cache, strict=True):
+        if isinstance(x, torch.Tensor):
+            assert x.shape == y.shape and x.stride() == y.stride() and torch.equal(x, y)
+        else:
+            assert x == y == []
+    assert getattr(got, "_gp_pending", None) is None
+
+
+def test_kv_fused_matches_original_cache():
+    _kv_matches_original()
+
+
+def test_kv_gather_append_layout():
+    old, idx, new = torch.randn(4, 2, 5, 3), torch.tensor([2, 2, 0, 1]), torch.randn(4, 2, 1, 3)
+    ref = torch.cat([old.index_select(0, idx), new], dim=-2)
+    got = kv_fused.gather_append(old, idx, new)
+    assert got.shape == ref.shape and got.stride() == ref.stride() and torch.equal(got, ref)
+
+
+@pytest.mark.parametrize("mutation", [
+    ("gather_append", lambda old, idx, new: torch.cat([old, new], dim=-2)),     # drops the reorder
+    ("materialize", lambda c: setattr(c, "_gp_pending", None)),                 # loses a pending reorder
+])
+def test_kv_mutations_are_detected(mutation):
+    with patch.object(kv_fused, *mutation):
+        with pytest.raises(AssertionError):
+            _kv_matches_original()
+
+
+# ---------------------------------------------------------------- packed scorer byte packing
+
+def test_packed_scorer_round_trip_is_bit_exact():
+    torch.manual_seed(0)
+    s = torch.randn(16, 8)
+    s[0, :4] = torch.tensor([float("-inf"), float("nan"), -1e9, -0.0])
+    t, i = torch.randint(0, 128256, (16, 8)), torch.randint(0, 4, (16, 8))
+    for tensors in ((s, t, i), (torch.randn(3), t, i)):
+        buf, layout = scorer._pack(tensors)
+        assert buf.dtype == torch.uint8 and buf.numel() % scorer.ALIGN == 0
+        for a, b in zip(tensors, scorer._unpack(buf.clone(), layout), strict=True):
+            assert a.dtype == b.dtype and a.shape == b.shape
+            assert torch.equal(a.contiguous().view(torch.uint8), b.contiguous().view(torch.uint8))
+
+
+# ---------------------------------------------------------------- Graft support-index validity
+
+@pytest.mark.parametrize("support,ok", [
+    (torch.tensor([0, 5, 8191]), True),
+    (torch.tensor([3, 3]), False),                  # duplicate: a scatter would be order-dependent
+    (torch.tensor([-1, 2]), False),
+    (torch.tensor([0, 8192]), False),               # out of range
+    (torch.tensor([0.0, 1.0]), False),              # not an index tensor
+    (torch.tensor([], dtype=torch.long), False),
+])
+def test_graft_support_validity(support, ok):
+    graft_colwrite._VERIFIED.clear()
+    assert graft_colwrite._support_ok(support, 8192) is ok
+
+
+def test_graft_support_reverified_after_in_place_change():
+    graft_colwrite._VERIFIED.clear()
+    s = torch.tensor([1, 2, 3])
+    assert graft_colwrite._support_ok(s, 8192)
+    s[2] = 2  # in-place edit bumps the version counter
+    assert not graft_colwrite._support_ok(s, 8192)
+
+
+# ---------------------------------------------------------------- process scope and compat envelope
+
+def test_evaluator_process_scopes_and_restores_settings():
+    det = torch.utils.deterministic
+    threads, fill = torch.get_num_threads(), det.fill_uninitialized_memory
+    was = torch.are_deterministic_algorithms_enabled()
+    try:
+        torch.use_deterministic_algorithms(False)
+        with pytest.raises(RuntimeError):
+            with process.evaluator_process():
+                pass
+        torch.use_deterministic_algorithms(True)
+        with process.evaluator_process():
+            assert process.active() and torch.get_num_threads() == 1 and det.fill_uninitialized_memory is False
+            with pytest.raises(RuntimeError):
+                with process.evaluator_process():
+                    pass
+        assert not process.active()
+        assert torch.get_num_threads() == threads and det.fill_uninitialized_memory == fill
+    finally:
+        torch.use_deterministic_algorithms(was)
+
+
+def test_importing_the_backend_changes_no_global_setting():
+    import importlib
+
+    import fine_tuning.gperf.backend as backend
+
+    det = torch.utils.deterministic
+    before = (torch.get_num_threads(), det.fill_uninitialized_memory, torch.are_deterministic_algorithms_enabled())
+    importlib.reload(backend)
+    assert (torch.get_num_threads(), det.fill_uninitialized_memory, torch.are_deterministic_algorithms_enabled()) == before
+
+
+def test_compat_reports_reasons_outside_the_envelope(monkeypatch):
+    monkeypatch.setattr(transformers, "__version__", "4.49.0")
+    if torch.__version__.startswith(compat.TORCH_PREFIX):
+        assert compat.environment_reason() == "transformers_version:4.49.0"
+    else:
+        assert compat.environment_reason().startswith("torch_version:")
+
+
+def test_compat_request_requires_evaluator_process():
+    assert compat.request_reason(object(), {}, 4, 256) == "not_in_evaluator_process"
+
+
+def test_fingerprint_table_names_resolve():
+    assert set(compat.FINGERPRINTS) == set(compat._targets())
+    assert all(len(v) == 64 for v in compat.FINGERPRINTS.values())
+
+
+# ---------------------------------------------------------------- evaluator wiring
+
+def test_eval_model_rejects_unknown_backend():
+    from fine_tuning.evaluate import eval_model
+
+    with pytest.raises(ValueError):
+        eval_model("gsm8k", None, None, decode_backend="fast")
+
+
+def test_gperf_backend_takes_reference_path_outside_envelope():
+    from fine_tuning.evaluate import _generate_batch
+    from fine_tuning.gperf.backend import decoder_for
+
+    calls = []
+
+    class M(torch.nn.Module):
+        pass
+
+    m = M()
+    out = object()
+    with patch("fine_tuning.evaluate._run_generation", lambda *a: calls.append(a) or out):
+        assert _generate_batch(m, {"input_ids": torch.zeros(1, 2, dtype=torch.long)}, None, 4, 8, "gperf") is out
+    dec = decoder_for(m)
+    assert dec.last_run["path"] == "reference" and len(calls) == 1
+    assert sum(v for k, v in dec.stats.items() if k.startswith("reference:")) == 1

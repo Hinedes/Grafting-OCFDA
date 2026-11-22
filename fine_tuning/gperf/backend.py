@@ -1,0 +1,108 @@
+"""GPerfDecoder: assembles the independent G-PERF blocks around HF generate for one supported request.
+
+Not a decoder of its own: the forward, cache and beam logic are the unmodified HF 4.48.3 / OCFDA code paths,
+with each block installed as a reversible scope that keeps its own contract, state guard and eager fallback.
+Requests outside compat's validated envelope run the plain reference path (counted in stats).
+
+Per supported request: segmented T4 graphs for the request's row count (captured once, inside the Graft
+column-write scope, into one owned-output shared pool per bank), grouped-query decode SDPA, host shadow + packed
+scorer (one sync per step), lazy fused K/V reorder/append. Exact dispatch accounting is recorded for every run
+and, with strict=True, enforced.
+"""
+
+from collections import Counter
+from contextlib import ExitStack
+from unittest.mock import patch
+import weakref
+
+import torch
+from transformers.generation import utils as generation_utils
+
+from . import compat, graft_colwrite, graph_pool, grouped_sdpa, host_shadow, kv_fused, scorer, segmented
+
+_DECODERS = weakref.WeakKeyDictionary()
+
+
+def decoder_for(model, **kw):
+    dec = _DECODERS.get(model)
+    if dec is None:
+        dec = _DECODERS[model] = GPerfDecoder(model, **kw)
+    return dec
+
+
+class GPerfDecoder:
+    def __init__(self, model, check=False, strict=False):
+        self.model = model
+        self.check = check      # blocks' check modes (host shadow, fused K/V): verify every step; slower
+        self.strict = strict    # raise if the dispatch accounting of a run deviates
+        self.seg = None
+        self.pools = {}
+        self.captures = {}
+        self.stats = Counter()
+        self.last_run = None
+
+    def unsupported_reason(self, inputs, num_beams, max_new_tokens):
+        return compat.environment_reason() or compat.request_reason(self.model, inputs, num_beams, max_new_tokens)
+
+    @torch.no_grad()
+    def _capture(self, inputs, tokenizer, num_beams, rows, run_generation):
+        if self.seg is None:
+            self.seg = segmented.SegmentedDecode(self.model, capture_stream=torch.cuda.Stream())
+        with graft_colwrite.scope():
+            examples = segmented.decode_examples(self.model, tokenizer, inputs, run_generation, num_beams)
+            pool = graph_pool.SharedPool()
+            self.captures[rows] = self.seg.capture(examples, graph_factory=pool)
+        self.pools[rows] = pool
+
+    def generate(self, inputs, tokenizer, num_beams, max_new_tokens, run_generation, scorer_hook=None):
+        reason = self.unsupported_reason(inputs, num_beams, max_new_tokens)
+        if reason is not None:
+            self.stats["reference:" + reason] += 1
+            self.last_run = {"path": "reference", "reason": reason}
+            return run_generation(self.model, inputs, tokenizer, num_beams, max_new_tokens)
+        rows = inputs["input_ids"].shape[0] * num_beams
+        if self.seg is None or rows not in self.seg.graphs:
+            self._capture(inputs, tokenizer, num_beams, rows, run_generation)
+        cls = scorer.PackedBulkBeamScorer if scorer_hook is None else scorer_hook(scorer.PackedBulkBeamScorer)
+        replays0 = self.seg.replays(rows)
+        fb0 = Counter(self.seg.fallbacks)
+        kv0, gc0, pk0 = Counter(kv_fused.STATS), Counter(graft_colwrite.STATS), Counter(scorer.STATS)
+        grouped_sdpa.reset()
+        with ExitStack() as st:
+            sh = st.enter_context(host_shadow.scope(self.model, check=self.check))
+            st.enter_context(kv_fused.scope(self.model, check=self.check))
+            st.enter_context(graft_colwrite.scope())
+            st.enter_context(grouped_sdpa.scope())
+            st.enter_context(self.seg.scope(rows=(rows,)))
+            st.enter_context(patch.object(generation_utils, "BeamSearchScorer", cls))
+            out = run_generation(self.model, inputs, tokenizer, num_beams, max_new_tokens)
+        it = (scorer.STATS - pk0)["packed"]
+        layers = len(self.seg.layers)
+        run = {
+            "path": "gperf", "rows": rows, "iterations": it,
+            "t4_replays": self.seg.replays(rows) - replays0,
+            "t4_fallbacks": dict(Counter(self.seg.fallbacks) - fb0),
+            "t5": dict(grouped_sdpa.STATS),
+            "shadow_used": dict(sh["used"]), "shadow_fallbacks": dict(sh["fallbacks"]),
+            "shadow_verified": dict(sh["verified"]),
+            "scorer": dict(Counter(scorer.STATS) - pk0),
+            "kv": dict(Counter(kv_fused.STATS) - kv0),
+            "graft": dict(Counter(graft_colwrite.STATS) - gc0),
+        }
+        want = {"t4_replays": layers * (it - 1), "t4_fallbacks": {"not_decode": layers},
+                "t5": {"calls": layers * it, "grouped": layers * (it - 1)},
+                "shadow_fallbacks": {}, "scorer": {"packed": it},
+                "graft": {"kernel": 2 * layers}}
+        kv_want = {"deferred": it, "fused": layers * (it - 1), "materialized_layers": layers}
+        if self.check:
+            kv_want["verified"] = layers * (it - 1)
+        stop = run["shadow_used"].get("stopping")
+        run["accounting_ok"] = (it > 0 and all(run[k] == v for k, v in want.items()) and run["kv"] == kv_want
+                                and stop in (it, it - 1)
+                                and run["shadow_used"] == {"prepare_ge": it, "mask_check": it, "stopping": stop})
+        self.stats["gperf"] += 1
+        self.stats["accounting_ok" if run["accounting_ok"] else "accounting_deviation"] += 1
+        self.last_run = run
+        if self.strict and not run["accounting_ok"]:
+            raise AssertionError(f"G-PERF dispatch accounting deviated: {run}")
+        return out
