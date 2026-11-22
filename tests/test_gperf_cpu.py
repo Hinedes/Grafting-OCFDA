@@ -338,3 +338,130 @@ def test_gperf_backend_takes_reference_path_outside_envelope():
     dec = decoder_for(m)
     assert dec.last_run["path"] == "reference" and len(calls) == 1
     assert sum(v for k, v in dec.stats.items() if k.startswith("reference:")) == 1
+
+
+# ---------------------------------------------------------------- prep hoist (decision-independent preparation)
+
+def _generate(model, prompts_ids, prep=None):
+    from contextlib import nullcontext
+
+    seen = {"forwards": 0, "decode": 0}
+
+    def count(_m, _a, kwargs, _out):
+        seen["forwards"] += 1
+        seen["decode"] += int(kwargs["input_ids"].shape[1] == 1)
+
+    h = model.register_forward_hook(count, with_kwargs=True)
+    try:
+        with (prep.scope() if prep is not None else nullcontext()):
+            out = model.generate(**prompts_ids, num_beams=2, max_new_tokens=6, do_sample=False,
+                                 pad_token_id=0, eos_token_id=3)
+    finally:
+        h.remove()
+    return out, seen
+
+
+def _prompts(padded):
+    ids = torch.tensor([[5, 6, 7, 8], [9, 10, 11, 12]])
+    mask = torch.ones_like(ids)
+    if padded:
+        ids[0, :2], mask[0, :2] = 0, 0
+    return {"input_ids": ids, "attention_mask": mask}
+
+
+@HF_4483
+def test_prep_hoist_fingerprints_match():
+    from fine_tuning.gperf import prep_hoist
+
+    assert prep_hoist.mismatches() == ()
+
+
+@HF_4483
+@pytest.mark.parametrize("padded", [True, False])
+@torch.no_grad()
+def test_prep_hoist_generation_is_identical_and_lifecycle_counted(padded):
+    from fine_tuning.gperf.prep_hoist import Prep
+
+    model = _tiny()
+    ref, _ = _generate(model, _prompts(padded))
+    for check in (False, True):
+        p = Prep(model, check=check)
+        got, seen = _generate(model, _prompts(padded), p)
+        assert torch.equal(got, ref)
+        s = p.stats  # counters against independently observed forwards, not assumed formulas
+        assert s["computed"] == s["update_calls"] == seen["forwards"]
+        assert s["prepare_used"] == s["mask_used"] == s["rotary_used"] == seen["decode"]
+        assert s["discarded"] == s["computed"] - s["rotary_used"] == 1
+        assert s["mask_original"] == s["rotary_original"] == seen["forwards"] - seen["decode"]
+        if check:
+            assert s["verified:cos_sin"] == s["verified:causal_mask"] == s["verified:position_ids"] == seen["decode"]
+
+
+@HF_4483
+@torch.no_grad()
+def test_prep_hoist_mismatched_objects_take_the_original_path():
+    from fine_tuning.gperf.prep_hoist import Prep
+
+    model = _tiny()
+    p = Prep(model)
+    sentinel = {"mask": torch.ones(2, 5, dtype=torch.long), "cp": torch.tensor([4]), "pkv": DynamicCache(),
+                "pos": None, "causal": "precomputed", "cs": "precomputed", "rows": 2, "pos_clone": torch.zeros(2, 1)}
+    h = torch.zeros(2, 1, model.config.hidden_size)
+    with p.scope():
+        p.pending = sentinel
+        mask = torch.ones(2, 5, dtype=torch.long)  # equal values, different object
+        assert model.model._update_causal_mask(mask, h, torch.tensor([4]), DynamicCache(), False) != "precomputed"
+        cs = model.model.rotary_emb(h, torch.zeros(2, 1, dtype=torch.long))  # not the recorded clone
+        assert isinstance(cs, tuple) and p.pending is sentinel
+        assert p.stats["mask_original"] == 1 and p.stats["rotary_original"] == 1
+    assert p.pending is None and p.stats["discarded"] == 1  # nothing outlives the scope
+
+
+# ---------------------------------------------------------------- safety repairs S1 / S2
+
+def _graft_mlp():
+    from fine_tuning.gperf import state
+    from fine_tuning.ocfda import OCFDALinear
+
+    mlp = _tiny().model.layers[0].mlp
+    for name in state.PROJECTIONS:
+        setattr(mlp, name, OCFDALinear(getattr(mlp, name), name, support=[1, 5, 7]))
+    return mlp
+
+
+def test_graph_state_tracks_in_place_support_edits():
+    from fine_tuning.gperf import state
+
+    mlp = _graft_mlp()
+    before = state.graph_state(mlp)
+    assert before is not None and state.graph_state(mlp) == before
+    mlp.gate_proj.graft_support[2] = 7  # same storage, same values: only the version counter moves
+    assert state.graph_state(mlp) != before
+
+
+def test_mutation_support_version_ignored_is_detected():
+    from fine_tuning.gperf import state
+
+    mlp = _graft_mlp()
+    before = state.graph_state(mlp)
+    mlp.up_proj.graft_support[0] = 2  # duplicate index: the case a captured column write must never replay
+    stripped = lambda st: tuple(x[:-1] if isinstance(x, tuple) and len(x) == 10 else x for x in st)  # noqa: E731
+    assert stripped(state.graph_state(mlp)) == stripped(before)  # storage identity alone would miss it
+
+
+def test_global_hooks_refuse_the_graph_paths():
+    model = _tiny()
+    handle = torch.nn.modules.module.register_module_forward_hook(lambda *a: None)
+    was = torch.are_deterministic_algorithms_enabled()
+    try:
+        assert compat.global_hooks()
+        with torch.no_grad():
+            assert sd.SegmentedDecode(model)._eligible(0, model.model.layers[0], torch.zeros(4, 1, 64), None,
+                                                       False, None) == ("global_hooks", None)
+        torch.use_deterministic_algorithms(True)
+        with process.evaluator_process():
+            assert compat.request_reason(model, {}, 4, 256) == "global_hooks"
+    finally:
+        handle.remove()
+        torch.use_deterministic_algorithms(was)
+    assert not compat.global_hooks()

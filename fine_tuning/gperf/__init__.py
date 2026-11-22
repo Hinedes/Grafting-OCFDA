@@ -8,6 +8,8 @@ Each module is one independently tested block with its own contract, state guard
   scorer            bulk and packed beam scorers (one device->host transfer per step)
   kv_fused          lazy beam reorder fused into the next K/V append
   graft_colwrite    OCFDA gate/up correction with the deterministic scatter_ replaced by an exact column write
+  prep_hoist        decision-independent next-step preparation (position ids, causal mask, rotary) before the beam
+                    decision
 Glue (no optimization of its own):
   process       scoped evaluator-process settings (1 CPU intra-op thread, fill_uninitialized_memory off)
   compat        validated-environment and request checks; anything else takes the reference path

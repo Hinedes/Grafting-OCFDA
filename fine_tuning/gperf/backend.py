@@ -6,8 +6,9 @@ Requests outside compat's validated envelope run the plain reference path (count
 
 Per supported request: segmented T4 graphs for the request's row count (captured once, inside the Graft
 column-write scope, into one owned-output shared pool per bank), grouped-query decode SDPA, host shadow + packed
-scorer (one sync per step), lazy fused K/V reorder/append. Exact dispatch accounting is recorded for every run
-and, with strict=True, enforced.
+scorer (one sync per step), lazy fused K/V reorder/append, and (prep=True, the default inside this opt-in backend)
+decision-independent next-step preparation hoisted before the beam decision. Exact dispatch accounting is recorded
+for every run and, with strict=True, enforced.
 """
 
 from collections import Counter
@@ -18,7 +19,7 @@ import weakref
 import torch
 from transformers.generation import utils as generation_utils
 
-from . import compat, graft_colwrite, graph_pool, grouped_sdpa, host_shadow, kv_fused, scorer, segmented
+from . import compat, graft_colwrite, graph_pool, grouped_sdpa, host_shadow, kv_fused, prep_hoist, scorer, segmented
 
 _DECODERS = weakref.WeakKeyDictionary()
 
@@ -31,10 +32,11 @@ def decoder_for(model, **kw):
 
 
 class GPerfDecoder:
-    def __init__(self, model, check=False, strict=False):
+    def __init__(self, model, check=False, strict=False, prep=True):
         self.model = model
-        self.check = check      # blocks' check modes (host shadow, fused K/V): verify every step; slower
+        self.check = check      # blocks' check modes (host shadow, fused K/V, prep): verify every step; slower
         self.strict = strict    # raise if the dispatch accounting of a run deviates
+        self.prep = prep        # prep_hoist block; off reproduces the 5062d95 backend exactly
         self.seg = None
         self.pools = {}
         self.captures = {}
@@ -68,8 +70,15 @@ class GPerfDecoder:
         fb0 = Counter(self.seg.fallbacks)
         kv0, gc0, pk0 = Counter(kv_fused.STATS), Counter(graft_colwrite.STATS), Counter(scorer.STATS)
         grouped_sdpa.reset()
+        prep = None
+        if self.prep and not prep_hoist.mismatches():
+            prep = prep_hoist.Prep(self.model, check=self.check)
+        elif self.prep:
+            self.stats["prep_off:source_changed"] += 1
         with ExitStack() as st:
             sh = st.enter_context(host_shadow.scope(self.model, check=self.check))
+            if prep is not None:  # after host_shadow: it wraps host_shadow's update and prepare
+                st.enter_context(prep.scope())
             st.enter_context(kv_fused.scope(self.model, check=self.check))
             st.enter_context(graft_colwrite.scope())
             st.enter_context(grouped_sdpa.scope())
@@ -88,6 +97,7 @@ class GPerfDecoder:
             "scorer": dict(Counter(scorer.STATS) - pk0),
             "kv": dict(Counter(kv_fused.STATS) - kv0),
             "graft": dict(Counter(graft_colwrite.STATS) - gc0),
+            "prep": None if prep is None else dict(prep.stats),
         }
         want = {"t4_replays": layers * (it - 1), "t4_fallbacks": {"not_decode": layers},
                 "t5": {"calls": layers * it, "grouped": layers * (it - 1)},
@@ -97,9 +107,22 @@ class GPerfDecoder:
         if self.check:
             kv_want["verified"] = layers * (it - 1)
         stop = run["shadow_used"].get("stopping")
+        shadow_want = {"prepare_ge": it, "mask_check": it, "stopping": stop}
+        prep_ok = prep is None
+        if prep is not None:
+            # computed = forwards (it), used = decode forwards (it - 1), the final step's prep is discarded; the
+            # producer's own mask build adds one shadow mask check, and check mode re-runs the originals once more.
+            extra = it - 1 if self.check else 0
+            shadow_want.update(prepare_ge=it + extra, mask_check=it + 1 + extra)
+            prep_want = {"update_calls": it, "computed": it, "prepare_used": it - 1, "mask_used": it - 1,
+                         "rotary_used": it - 1, "discarded": 1, "prepare_original": 1, "mask_original": 1,
+                         "rotary_original": 1}
+            if self.check:
+                prep_want.update({"verified:position_ids": it - 1, "verified:causal_mask": it - 1,
+                                  "verified:cos_sin": it - 1})
+            prep_ok = run["prep"] == prep_want
         run["accounting_ok"] = (it > 0 and all(run[k] == v for k, v in want.items()) and run["kv"] == kv_want
-                                and stop in (it, it - 1)
-                                and run["shadow_used"] == {"prepare_ge": it, "mask_check": it, "stopping": stop})
+                                and stop in (it, it - 1) and prep_ok and run["shadow_used"] == shadow_want)
         self.stats["gperf"] += 1
         self.stats["accounting_ok" if run["accounting_ok"] else "accounting_deviation"] += 1
         self.last_run = run

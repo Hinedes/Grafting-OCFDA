@@ -326,3 +326,42 @@ def test_backend_outside_evaluator_process_is_reference_and_settings_are_confine
         dec.generate(inputs, tokenizer, 4, 8, _run_generation)
         assert dec.last_run["path"] == "gperf"
     assert (torch.get_num_threads(), det.fill_uninitialized_memory) == before
+
+
+@torch.no_grad()
+def test_prep_hoist_on_off_parity(setup):
+    from fine_tuning.evaluate import _run_generation
+    from fine_tuning.gperf import process
+    from fine_tuning.gperf.backend import GPerfDecoder
+
+    model, tokenizer, prompts = setup
+    inputs = encode(tokenizer, model, prompts["gsm8k"][:16])
+    with process.evaluator_process():
+        off = GPerfDecoder(model, strict=True, prep=False)
+        on = GPerfDecoder(model, strict=True)
+        ref = off.generate(inputs, tokenizer, 4, 96, _run_generation).sequences
+        assert off.last_run["prep"] is None
+        assert torch.equal(on.generate(inputs, tokenizer, 4, 96, _run_generation).sequences, ref)
+        it = on.last_run["iterations"]
+        assert on.last_run["accounting_ok"] and on.last_run["prep"]["discarded"] == 1
+        assert on.last_run["prep"]["rotary_used"] == it - 1
+        lo = _logits(model, lambda: off.generate(inputs, tokenizer, 4, 5, _run_generation))
+        ln = _logits(model, lambda: on.generate(inputs, tokenizer, 4, 5, _run_generation))
+    assert all(bits(a, b) == 0 for a, b in zip(lo[0], ln[0], strict=True)) and torch.equal(lo[1], ln[1])
+
+
+@torch.no_grad()
+def test_in_place_support_edit_invalidates_captured_graphs(setup):
+    from fine_tuning.evaluate import _run_generation
+    from fine_tuning.gperf import process
+    from fine_tuning.gperf.backend import GPerfDecoder
+
+    model, tokenizer, prompts = setup
+    inputs = encode(tokenizer, model, prompts["AddSub"][:8])
+    with process.evaluator_process():
+        dec = GPerfDecoder(model)
+        ref = dec.generate(inputs, tokenizer, 4, 16, _run_generation).sequences  # captures the 32-row bank
+        s = model.model.layers[0].mlp.gate_proj.graft_support
+        s.copy_(s.clone())  # same values, new version: the captured layer-0 graphs must not replay
+        assert torch.equal(dec.generate(inputs, tokenizer, 4, 16, _run_generation).sequences, ref)
+        assert dec.last_run["t4_fallbacks"].get("state", 0) > 0 and not dec.last_run["accounting_ok"]

@@ -109,6 +109,13 @@ def environment_reason():
     return None
 
 
+def global_hooks():
+    """S2: global module forward hooks would silently not run for submodules replayed inside a graph."""
+    from torch.nn.modules import module
+
+    return bool(module._global_forward_hooks or module._global_forward_pre_hooks)
+
+
 def request_reason(model, inputs, num_beams, max_new_tokens):
     from fine_tuning.ocfda import OCFDALinear
 
@@ -116,6 +123,8 @@ def request_reason(model, inputs, num_beams, max_new_tokens):
         return "not_in_evaluator_process"
     if not torch.are_deterministic_algorithms_enabled() or torch.utils.deterministic.fill_uninitialized_memory:
         return "process_settings"
+    if global_hooks():
+        return "global_hooks"
     if torch.is_autocast_enabled("cuda"):
         return "autocast"
     if type(model).__name__ != "LlamaForCausalLM" or model.training:

@@ -37,6 +37,7 @@ from transformers.models.llama import modeling_llama
 from transformers.models.llama.modeling_llama import LlamaDecoderLayer, LlamaMLP, apply_rotary_pos_emb
 
 from . import state as graph_mlp
+from .compat import global_hooks as _global_hooks
 
 # Submodules whose code runs inside SEG1/SEG2. The attention module itself only contributes fields.
 CAPTURED = ("input_layernorm", "self_attn", "self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj",
@@ -292,6 +293,8 @@ class SegmentedDecode:
         with _mark("gp/t4_guard"):
             if torch.is_grad_enabled():
                 return "grad", None
+            if _global_hooks():  # S2: registered mid-request; graph replay would skip them
+                return "global_hooks", None
             if output_attentions:
                 return "output_attentions", None
             if h.ndim != 3 or h.shape[1] != 1:
