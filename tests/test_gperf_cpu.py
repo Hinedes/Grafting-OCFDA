@@ -510,6 +510,23 @@ def test_gperf_generation_is_exclusive_per_process():
         pass
 
 
+def test_fallback_path_is_also_exclusive():
+    from fine_tuning.gperf.backend import GPerfDecoder, exclusive
+
+    class M(torch.nn.Module):
+        pass
+
+    calls = []
+    dec = GPerfDecoder(M())
+    inputs = {"input_ids": torch.zeros(1, 2, dtype=torch.long)}  # outside the envelope: the reference path
+    with exclusive():  # another G-PERF generation is running
+        with pytest.raises(RuntimeError):
+            dec.generate(inputs, None, 4, 8, lambda *a: calls.append(a))
+    assert calls == []  # the fallback never ran while the other generation held the patches
+    dec.generate(inputs, None, 4, 8, lambda *a: calls.append(a))
+    assert len(calls) == 1 and dec.last_run["path"] == "reference"
+
+
 @pytest.mark.parametrize("mask,shape,reason", [
     ([[0, 1, 1, 1], [1, 1, 1, 1]], None, None),          # left padding
     ([[1, 1, 1, 0], [1, 1, 1, 1]], None, "mask_layout"),  # right padding

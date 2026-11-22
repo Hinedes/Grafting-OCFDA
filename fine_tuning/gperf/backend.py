@@ -76,12 +76,14 @@ class GPerfDecoder:
         self.pools[rows] = pool
 
     def generate(self, inputs, tokenizer, num_beams, max_new_tokens, run_generation, scorer_hook=None):
-        reason = self.unsupported_reason(inputs, num_beams, max_new_tokens)
-        if reason is not None:
-            self.stats["reference:" + reason] += 1
-            self.last_run = {"path": "reference", "reason": reason}
-            return run_generation(self.model, inputs, tokenizer, num_beams, max_new_tokens)
+        # Held for the decision and for either path: a fallback must not run (or judge the envelope) while another
+        # G-PERF generation has the process-global patches installed.
         with exclusive():
+            reason = self.unsupported_reason(inputs, num_beams, max_new_tokens)
+            if reason is not None:
+                self.stats["reference:" + reason] += 1
+                self.last_run = {"path": "reference", "reason": reason}
+                return run_generation(self.model, inputs, tokenizer, num_beams, max_new_tokens)
             return self._generate(inputs, tokenizer, num_beams, max_new_tokens, run_generation, scorer_hook)
 
     def _generate(self, inputs, tokenizer, num_beams, max_new_tokens, run_generation, scorer_hook):
