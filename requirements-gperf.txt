@@ -2,6 +2,7 @@
 # The project's own dependency pins (torch<2.7) serve training/B1 and are deliberately unchanged, so install this
 # into a SEPARATE virtual environment and install the project without dependency resolution:
 #   python -m venv .venv-gperf && . .venv-gperf/bin/activate
+#   (without ensurepip: python -m venv --without-pip .venv-gperf, then bootstrap pip with PyPA's get-pip.py)
 #   python -m pip install -r requirements-gperf.txt
 #   python -m pip install --no-deps -e .
 # Hardware validated: NVIDIA RTX 5070 Ti (compute capability 12.0), driver 610.88, CUDA 12.8, Linux/WSL2, Python 3.10.
