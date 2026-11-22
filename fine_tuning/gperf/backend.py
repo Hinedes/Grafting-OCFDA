@@ -2,7 +2,8 @@
 
 Not a decoder of its own: the forward, cache and beam logic are the unmodified HF 4.48.3 / OCFDA code paths,
 with each block installed as a reversible scope that keeps its own contract, state guard and eager fallback.
-Requests outside compat's validated envelope run the plain reference path (counted in stats).
+Requests outside compat's validated envelope run the plain reference path (counted in stats). One G-PERF generation
+at a time per process (exclusive(); a concurrent or nested one raises), in a dedicated single-threaded evaluator.
 
 Per supported request: segmented T4 graphs for the request's row count (captured once, inside the Graft
 column-write scope, into one owned-output shared pool per bank), grouped-query decode SDPA, host shadow + packed
@@ -12,23 +13,41 @@ for every run and, with strict=True, enforced.
 """
 
 from collections import Counter
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
+import threading
 from unittest.mock import patch
-import weakref
 
 import torch
 from transformers.generation import utils as generation_utils
 
 from . import compat, graft_colwrite, graph_pool, grouped_sdpa, host_shadow, kv_fused, prep_hoist, scorer, segmented
 
-_DECODERS = weakref.WeakKeyDictionary()
+_EXCLUSIVE = threading.Lock()
 
 
 def decoder_for(model, **kw):
-    dec = _DECODERS.get(model)
+    """The model's decoder, stored on the model itself: the model <-> decoder cycle is collectable with the model
+    (a global cache keyed by the model would keep it alive). Different options for an existing decoder are refused."""
+    dec = getattr(model, "_gperf_decoder", None)
     if dec is None:
-        dec = _DECODERS[model] = GPerfDecoder(model, **kw)
+        dec = GPerfDecoder(model, **kw)
+        dec.options = dict(kw)
+        model._gperf_decoder = dec
+    elif kw and kw != getattr(dec, "options", {}):
+        raise ValueError(f"decoder_for: options {kw} differ from the existing decoder's {dec.options}")
     return dec
+
+
+@contextmanager
+def exclusive():
+    """The blocks patch process-global HF/OCFDA code paths for the duration of a generation, so two G-PERF
+    generations may never overlap in one process (threads or nesting): the second one fails fast."""
+    if not _EXCLUSIVE.acquire(blocking=False):
+        raise RuntimeError("concurrent or nested G-PERF generation in one process is not supported")
+    try:
+        yield
+    finally:
+        _EXCLUSIVE.release()
 
 
 class GPerfDecoder:
@@ -62,6 +81,10 @@ class GPerfDecoder:
             self.stats["reference:" + reason] += 1
             self.last_run = {"path": "reference", "reason": reason}
             return run_generation(self.model, inputs, tokenizer, num_beams, max_new_tokens)
+        with exclusive():
+            return self._generate(inputs, tokenizer, num_beams, max_new_tokens, run_generation, scorer_hook)
+
+    def _generate(self, inputs, tokenizer, num_beams, max_new_tokens, run_generation, scorer_hook):
         rows = inputs["input_ids"].shape[0] * num_beams
         if self.seg is None or rows not in self.seg.graphs:
             self._capture(inputs, tokenizer, num_beams, rows, run_generation)

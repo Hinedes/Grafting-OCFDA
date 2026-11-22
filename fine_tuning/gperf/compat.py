@@ -5,7 +5,8 @@ path instead of an unverified optimization. The envelope is what the G-PERF gate
 validation covered: torch 2.11.x (CUDA), transformers 4.48.3, compute capability 12.0, Triton available,
 Llama 16 layers / 32 query heads / 8 KV heads / head_dim 64 with SDPA, BF16, every MLP projection an attached
 OCFDALinear on the deterministic (non-fast) path, eval mode, beam search with 4 beams over 32 or 64 rows, at most
-256 new tokens, inside process.evaluator_process(). Library functions that blocks copy or depend on are pinned by
+256 new tokens, a left-padded 2-D 0/1 mask, padded prompts of at most MAX_PROMPT_TOKENS, inside
+process.evaluator_process(), one G-PERF generation at a time per process. Library functions that blocks copy or depend on are pinned by
 source fingerprint (sha256 of the dedented, right-stripped inspect.getsource text).
 """
 
@@ -24,6 +25,7 @@ CAPABILITY = (12, 0)
 BEAMS = 4
 ROWS = (32, 64)
 MAX_NEW_TOKENS = 256
+MAX_PROMPT_TOKENS = 172  # longest padded prompt in the frozen 120-prompt validation cohort
 LLAMA = {"num_hidden_layers": 16, "num_attention_heads": 32, "num_key_value_heads": 8, "head_dim": 64}
 
 FINGERPRINTS = {
@@ -41,7 +43,6 @@ FINGERPRINTS = {
     "BeamSearchScorer.process": "5d5d5ba09f8bd2b41cd132a27ef57c723f5d0de5d03f44cdd6c0dd3d1094dbc2",
     "OCFDALinear.forward": "97aa16bb7b464785f8f0da29f99fb5bf1416eb76d21d177215feb5b996456a06",
 }
-_CACHE = {}
 
 
 def source_sha(obj):
@@ -77,17 +78,16 @@ def _targets():
 
 
 def fingerprint_mismatches():
-    """Names whose current source differs from the validated one (computed once per process)."""
-    if "mismatch" not in _CACHE:
-        bad = []
-        for name, obj in _targets().items():
-            try:
-                if source_sha(obj) != FINGERPRINTS[name]:
-                    bad.append(name)
-            except (OSError, TypeError):
+    """Names whose current source differs from the validated one. Checked on every request (not cached), so a
+    runtime monkeypatch of a pinned library function made after an earlier request is still detected."""
+    bad = []
+    for name, obj in _targets().items():
+        try:
+            if source_sha(obj) != FINGERPRINTS[name]:
                 bad.append(name)
-        _CACHE["mismatch"] = tuple(bad)
-    return _CACHE["mismatch"]
+        except (OSError, TypeError):
+            bad.append(name)
+    return tuple(bad)
 
 
 def environment_reason():
@@ -114,6 +114,21 @@ def global_hooks():
     from torch.nn.modules import module
 
     return bool(module._global_forward_hooks or module._global_forward_pre_hooks)
+
+
+def mask_reason(ids, mask):
+    """The validated input layout: a 2-D 0/1 integer or bool mask of the ids' shape, left padding only (each row
+    zeros then ones, last position attended), padded prompt length within the validation cohort."""
+    if mask.dim() != 2 or tuple(mask.shape) != tuple(ids.shape):
+        return "mask_shape"
+    if mask.dtype not in (torch.long, torch.int32, torch.bool):
+        return "mask_dtype"
+    if ids.shape[1] > MAX_PROMPT_TOKENS:
+        return "prompt_length"
+    m = mask.to("cpu", torch.long)
+    if not bool(((m == 0) | (m == 1)).all()) or not bool((m[:, 1:] >= m[:, :-1]).all()) or not bool(m[:, -1].all()):
+        return "mask_layout"
+    return None
 
 
 def request_reason(model, inputs, num_beams, max_new_tokens):
@@ -146,6 +161,9 @@ def request_reason(model, inputs, num_beams, max_new_tokens):
         return "num_beams"
     if ids.shape[0] * num_beams not in ROWS:
         return "rows"
+    reason = mask_reason(ids, inputs["attention_mask"])
+    if reason is not None:
+        return reason
     if not 1 <= max_new_tokens <= MAX_NEW_TOKENS:
         return "max_new_tokens"
     return None

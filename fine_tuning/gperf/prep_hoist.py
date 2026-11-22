@@ -12,7 +12,7 @@ Consumers in forward t+1 take a precomputed value only for the exact objects it 
 cache_position, cache; the position_ids clone prepare_inputs returns); anything else runs the original. Consume
 once; cleared at every producer call and at scope exit, so nothing outlives a step or a generate call.
 Lifecycle per generate: computed = forwards, used = decode forwards, discarded = 1 (the final step's prep).
-check=True recomputes every consumed value with the original call and requires bitwise equality.
+check=True recomputes every consumed value with the original call and requires raw-bit equality.
 """
 
 from collections import Counter
@@ -22,31 +22,31 @@ from unittest.mock import patch
 import torch
 from transformers.cache_utils import DynamicCache
 
+from .state import bitwise_equal
+
 FINGERPRINTS = {  # compat.source_sha of the library functions this block calls out of their usual order
     "LlamaModel._update_causal_mask": "fe6a6eeba995055e3af2180c086f135de1373f1b9566731732a7eb8aa4b8c5fb",
     "LlamaRotaryEmbedding.forward": "71ce98b50b0450a1ee0beebf97b62a1aa2f5f888d0f3f1118ed6e0aca3e1a682",
 }
-_CACHE = {}
 
 
 def mismatches():
-    """Names whose installed source differs from the validated one (computed once per process)."""
-    if "m" not in _CACHE:
-        from transformers.models.llama.modeling_llama import LlamaModel, LlamaRotaryEmbedding
+    """Names whose current source differs from the validated one. Checked on every request (not cached), so a
+    later runtime monkeypatch of either function turns the block off."""
+    from transformers.models.llama.modeling_llama import LlamaModel, LlamaRotaryEmbedding
 
-        from .compat import source_sha
+    from .compat import source_sha
 
-        targets = {"LlamaModel._update_causal_mask": LlamaModel._update_causal_mask,
-                   "LlamaRotaryEmbedding.forward": LlamaRotaryEmbedding.forward}
-        bad = []
-        for name, fn in targets.items():
-            try:
-                if source_sha(fn) != FINGERPRINTS[name]:
-                    bad.append(name)
-            except (OSError, TypeError):
+    targets = {"LlamaModel._update_causal_mask": LlamaModel._update_causal_mask,
+               "LlamaRotaryEmbedding.forward": LlamaRotaryEmbedding.forward}
+    bad = []
+    for name, fn in targets.items():
+        try:
+            if source_sha(fn) != FINGERPRINTS[name]:
                 bad.append(name)
-        _CACHE["m"] = tuple(bad)
-    return _CACHE["m"]
+        except (OSError, TypeError):
+            bad.append(name)
+    return tuple(bad)
 
 
 class Prep:
@@ -60,7 +60,7 @@ class Prep:
             return a is None and b is None
         if isinstance(a, tuple):
             return all(self._same(x, y) for x, y in zip(a, b, strict=True))
-        return a.dtype == b.dtype and a.shape == b.shape and a.stride() == b.stride() and torch.equal(a, b)
+        return a.stride() == b.stride() and bitwise_equal(a, b)
 
     def _verify(self, name, ok):
         self.stats["verified:" + name] += 1

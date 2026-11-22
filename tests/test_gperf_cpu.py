@@ -444,7 +444,7 @@ def test_mutation_support_version_ignored_is_detected():
 
     mlp = _graft_mlp()
     before = state.graph_state(mlp)
-    mlp.up_proj.graft_support[0] = 2  # duplicate index: the case a captured column write must never replay
+    mlp.up_proj.graft_support[0] = 5  # [5, 5, 7]: a duplicate index, the case a captured column write must never replay
     stripped = lambda st: tuple(x[:-1] if isinstance(x, tuple) and len(x) == 10 else x for x in st)  # noqa: E731
     assert stripped(state.graph_state(mlp)) == stripped(before)  # storage identity alone would miss it
 
@@ -465,3 +465,90 @@ def test_global_hooks_refuse_the_graph_paths():
         handle.remove()
         torch.use_deterministic_algorithms(was)
     assert not compat.global_hooks()
+
+
+# ---------------------------------------------------------------- release hardening (independent audit of 684f5c0)
+
+def test_decoder_for_does_not_retain_the_model():
+    import gc
+    import weakref
+
+    from fine_tuning.gperf.backend import decoder_for
+
+    class M(torch.nn.Module):
+        pass
+
+    m = M()
+    decoder_for(m)
+    alive = weakref.ref(m)
+    del m
+    gc.collect()
+    assert alive() is None  # a global cache keyed by the model kept it alive through decoder.model
+
+
+def test_decoder_for_refuses_different_options():
+    from fine_tuning.gperf.backend import decoder_for
+
+    class M(torch.nn.Module):
+        pass
+
+    m = M()
+    dec = decoder_for(m, prep=False)
+    assert decoder_for(m) is dec and decoder_for(m, prep=False) is dec
+    with pytest.raises(ValueError):
+        decoder_for(m, prep=True)
+
+
+def test_gperf_generation_is_exclusive_per_process():
+    from fine_tuning.gperf.backend import exclusive
+
+    with exclusive():
+        with pytest.raises(RuntimeError):
+            with exclusive():
+                pass
+    with exclusive():  # released again
+        pass
+
+
+@pytest.mark.parametrize("mask,shape,reason", [
+    ([[0, 1, 1, 1], [1, 1, 1, 1]], None, None),          # left padding
+    ([[1, 1, 1, 0], [1, 1, 1, 1]], None, "mask_layout"),  # right padding
+    ([[0, 1, 0, 1], [1, 1, 1, 1]], None, "mask_layout"),  # hole
+    ([[0, 0, 0, 0], [1, 1, 1, 1]], None, "mask_layout"),  # empty row
+    ([[0, 2, 1, 1], [1, 1, 1, 1]], None, "mask_layout"),  # not 0/1
+    ([[0.0, 1.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0]], None, "mask_dtype"),
+    ([[1, 1, 1], [1, 1, 1]], None, "mask_shape"),
+    (None, (2, 173), "prompt_length"),
+])
+def test_request_mask_must_match_the_validated_layout(mask, shape, reason):
+    ids = torch.zeros(shape or (2, 4), dtype=torch.long)
+    m = torch.ones(ids.shape, dtype=torch.long) if mask is None else torch.tensor(mask)
+    assert compat.mask_reason(ids, m) == reason
+    if reason is None:
+        assert compat.mask_reason(ids, m.bool()) is None
+
+
+@HF_4483
+def test_library_fingerprints_are_rechecked_after_a_runtime_patch(monkeypatch):
+    from transformers.generation.stopping_criteria import StoppingCriteriaList
+    from transformers.models.llama.modeling_llama import LlamaRotaryEmbedding
+
+    from fine_tuning.gperf import prep_hoist
+
+    assert compat.fingerprint_mismatches() == () and prep_hoist.mismatches() == ()
+    monkeypatch.setattr(StoppingCriteriaList, "__call__", lambda self, *a, **k: None)
+    monkeypatch.setattr(LlamaRotaryEmbedding, "forward", lambda self, x, p: None)
+    assert "StoppingCriteriaList.__call__" in compat.fingerprint_mismatches()
+    assert prep_hoist.mismatches() == ("LlamaRotaryEmbedding.forward",)
+
+
+def test_exactness_checks_compare_raw_bits():
+    from fine_tuning.gperf.prep_hoist import Prep
+    from fine_tuning.gperf.state import bits, bitwise_equal
+
+    pz, nz = torch.tensor([0.0, 1.0]), torch.tensor([-0.0, 1.0])
+    assert torch.equal(pz, nz) and not bitwise_equal(pz, nz)  # value equality would hide a sign-bit difference
+    assert not Prep(None)._same(pz, nz)
+    nan = torch.tensor([float("nan")])
+    assert bitwise_equal(nan, nan.clone()) and not torch.equal(nan, nan.clone())
+    assert bits(torch.tensor([3])).dtype == torch.long

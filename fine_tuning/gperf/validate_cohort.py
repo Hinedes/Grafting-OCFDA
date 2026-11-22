@@ -5,7 +5,9 @@ ordered-prompt hash against the frozen evaluation spec, then:
   --part exact : per chunk, the reference path (unmodified _run_generation, default process settings) and the
                  G-PERF backend (inside evaluator_process, strict accounting) in check mode, after 0xA5 and after
                  0x5A allocator poisoning; items vs the frozen eval and vs the reference (incl. returned_ids),
-                 iterations, beam journals, and logits (prefill + 4 cached steps, all vocabulary) bitwise.
+                 iterations, beam journals as raw bits, a raw-bit digest of the full-vocabulary logits of EVERY
+                 forward of the full generation, and the full logits tensors of prefill + 4 cached steps compared
+                 element by element as raw bits.
   --part timing: G-PERF cohort wall, one warm-up pass then --repeats passes, timed as the frozen evaluator timed
                  a chunk (tokenize -> generate -> parse items), every run checked against the frozen items.
 Usage (an isolated evaluator process):
@@ -28,6 +30,7 @@ from fine_tuning.checkpoints import load_checkpoint
 from fine_tuning.evaluate import _response_from_decoded, _run_generation, generate_prompt, load_data, score_prediction
 from fine_tuning.gperf import process
 from fine_tuning.gperf.backend import GPerfDecoder
+from fine_tuning.gperf.state import bits
 
 TASKS = ("AddSub", "MultiArith", "SingleEq", "gsm8k", "AQuA", "SVAMP")
 BEAMS, MAX_NEW, BATCH, SIZE = 4, 256, 16, 120
@@ -52,8 +55,8 @@ def journal_hook(store):
         class Journal(base):
             def process(self, input_ids, next_scores, next_tokens, next_indices, **kw):
                 out = super().process(input_ids, next_scores, next_tokens, next_indices, **kw)
-                store.append([next_scores.cpu().tolist(), next_tokens.cpu().tolist(), next_indices.cpu().tolist(),
-                              {k: v.cpu().tolist() for k, v in out.items() if v is not None}])
+                store.append([bits(next_scores).cpu().tolist(), next_tokens.cpu().tolist(), next_indices.cpu().tolist(),
+                              {k: bits(v).cpu().tolist() for k, v in out.items() if v is not None}])  # raw bits
                 return out
         return Journal
     return hook
@@ -93,6 +96,16 @@ def poison(byte):
     del held
 
 
+def step_digests(model, weights):
+    """Forward hook recording an exact linear digest (mod 2^64) of every forward's logits bits."""
+    store = []
+
+    def hook(_m, _a, o):
+        x = bits(o.logits).reshape(-1).to(torch.int64)
+        store.append(torch.stack([(x * w[: x.numel()]).sum() for w in weights]))
+    return store, model.register_forward_hook(hook)
+
+
 def logits_of(model, generate):
     seen = []
     h = model.register_forward_hook(lambda m, a, o: seen.append(o.logits.detach().clone()))
@@ -130,11 +143,22 @@ def main():
 
     if args.part == "exact":
         dec = GPerfDecoder(model, check=True, strict=True)
+        g = torch.Generator(device="cpu").manual_seed(12)
+        weights = [torch.randint(1, 2**62, (4 * BATCH * model.config.vocab_size,), generator=g,
+                                 dtype=torch.int64).to(model.device) for _ in range(2)]
+        with process.evaluator_process():  # capture both banks first, so every digested forward is a measured one
+            for ci in (0, len(chunks) - 1):
+                warm = tokenizer([it[2] for it in chunks[ci]], padding=True, return_tensors="pt").to(model.device)
+                dec.generate(warm, tokenizer, BEAMS, 2, _run_generation)
         for i, chunk in enumerate(chunks):
             jr = []
-            with patch.object(generation_utils, "BeamSearchScorer", journal_hook(jr)(BeamSearchScorer)):
-                ref, _, enc = run_chunk(model, tokenizer, chunk,
-                                        lambda e: _run_generation(model, e, tokenizer, BEAMS, MAX_NEW))
+            dr, h = step_digests(model, weights)
+            try:
+                with patch.object(generation_utils, "BeamSearchScorer", journal_hook(jr)(BeamSearchScorer)):
+                    ref, _, enc = run_chunk(model, tokenizer, chunk,
+                                            lambda e: _run_generation(model, e, tokenizer, BEAMS, MAX_NEW))
+            finally:
+                h.remove()
             assert strip(ref) == frozen[i], ("reference vs frozen", i)
             lr = logits_of(model, lambda: _run_generation(model, enc, tokenizer, BEAMS, 5))
             rec = {"prompts": len(chunk), "iterations": len(jr)}
@@ -144,16 +168,22 @@ def main():
                     if pb is not None:
                         poison(pb)
                     jg = []
-                    got, _, _ = run_chunk(model, tokenizer, chunk, lambda e: dec.generate(
-                        e, tokenizer, BEAMS, MAX_NEW, _run_generation, scorer_hook=journal_hook(jg)))
+                    dg, h = step_digests(model, weights)
+                    try:
+                        got, _, _ = run_chunk(model, tokenizer, chunk, lambda e: dec.generate(
+                            e, tokenizer, BEAMS, MAX_NEW, _run_generation, scorer_hook=journal_hook(jg)))
+                    finally:
+                        h.remove()
                     run = dec.last_run
                     ok = {"path_gperf": run["path"] == "gperf", "accounting": run["accounting_ok"],
                           "items_frozen": strip(got) == frozen[i], "items_eq_reference": got == ref,
-                          "iterations": run["iterations"] == len(jr), "journal": jg == jr}
+                          "iterations": run["iterations"] == len(jr), "journal_bits": jg == jr,
+                          "logits_bits_every_step": len(dg) == len(dr) == len(jr)
+                          and torch.equal(torch.stack(dg), torch.stack(dr))}
                     rec[label] = ok
                     assert all(ok.values()), (i, label, ok, run)
                 lg = logits_of(model, lambda: dec.generate(enc, tokenizer, BEAMS, 5, _run_generation))
-            n = [int((a != b).sum()) for a, b in zip(lr[0], lg[0], strict=True)]
+            n = [int((bits(a) != bits(b)).sum()) for a, b in zip(lr[0], lg[0], strict=True)]  # raw bits
             rec["logits"] = {"n_differ": n, "steps": len(lg[0]), "elements_per_step": lr[0][0].numel(),
                              "sequences_equal": bool(torch.equal(lr[1], lg[1]))}
             assert sum(n) == 0 and len(lg[0]) == 5 and rec["logits"]["sequences_equal"], (i, n)

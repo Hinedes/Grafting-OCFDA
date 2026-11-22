@@ -12,6 +12,17 @@ from fine_tuning.ocfda import OCFDALinear
 PROJECTIONS = ("gate_proj", "up_proj", "down_proj")
 
 
+def bits(t):
+    """Raw-bit view of a tensor: equal bits, not equal values (+0.0 != -0.0, a NaN equals its own pattern)."""
+    if not t.is_floating_point():
+        return t
+    return t.view({1: torch.uint8, 2: torch.int16, 4: torch.int32, 8: torch.int64}[t.element_size()])
+
+
+def bitwise_equal(a, b):
+    return a.dtype == b.dtype and a.shape == b.shape and torch.equal(bits(a), bits(b))
+
+
 def math_mode():
     return (torch.are_deterministic_algorithms_enabled(), torch.is_deterministic_algorithms_warn_only_enabled(),
             torch.utils.deterministic.fill_uninitialized_memory, torch.get_float32_matmul_precision(),
