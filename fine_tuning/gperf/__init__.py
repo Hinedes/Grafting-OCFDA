@@ -1,4 +1,4 @@
-"""G-PERF: an opt-in decode backend for the exact-answer evaluator (experimental; the default stays "reference").
+"""G-PERF: an opt-in decode backend for the exact-answer evaluator (the default stays "reference").
 
 Each module is one independently tested block with its own contract, state guard and eager fallback:
   segmented     T4  segmented decoder-layer CUDA graphs (SEG1 / eager cache+attention / SEG2)
@@ -15,5 +15,3 @@ Glue (no optimization of its own):
   compat        validated-environment and request checks; anything else takes the reference path
   backend       GPerfDecoder: assembles the blocks around HF generate for one supported request
 """
-
-BACKENDS = ("reference", "gperf")

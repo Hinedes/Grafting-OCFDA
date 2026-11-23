@@ -2,7 +2,7 @@
 
 One reversible scope; nothing persists after it exits. Ported from the validated G-PERF Pass-2 block
 (segmented_decode.py sha256 ed47674a...); the only changes are the in-package state import, an optional
-graph_factory (default: this module's _Graph) and decode_examples taking tokenized inputs.
+graph_factory (default: graph_pool.OwnedGraph with a private pool) and decode_examples taking tokenized inputs.
 
 Per decoder layer and per captured row count:
   SEG1 graph   input_layernorm -> q/k/v projections -> view/transpose -> RoPE
@@ -36,6 +36,7 @@ from transformers.cache_utils import DynamicCache
 from transformers.models.llama import modeling_llama
 from transformers.models.llama.modeling_llama import LlamaDecoderLayer, LlamaMLP, apply_rotary_pos_emb
 
+from . import graph_pool
 from . import state as graph_mlp
 from .compat import global_hooks as _global_hooks
 
@@ -43,24 +44,6 @@ from .compat import global_hooks as _global_hooks
 CAPTURED = ("input_layernorm", "self_attn", "self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj",
             "self_attn.o_proj", "post_attention_layernorm", "mlp", "mlp.gate_proj", "mlp.up_proj",
             "mlp.down_proj", "mlp.act_fn")
-PROFILE_RANGES = False  # set by the profiling driver only
-
-
-def _mark(name):
-    return torch.profiler.record_function(name) if PROFILE_RANGES else _NULL
-
-
-class _Null:
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-
-_NULL = _Null()
-
-
 # ---- literal segments of transformers 4.48.3 -------------------------------------------------
 
 def seg1(layer, hidden_states, cos, sin):
@@ -109,10 +92,6 @@ def seg2(layer, attn_output, residual):
 
 # ---- state contract ------------------------------------------------------------------------
 
-def _storage(t):
-    return None if t is None else (id(t), t.data_ptr(), t.device, t.dtype, tuple(t.shape), t.stride())
-
-
 def _resolve(layer, path):
     m = layer
     for part in path.split("."):
@@ -136,8 +115,8 @@ def fingerprint(layer):
                 or "forward" in m.__dict__):
             return None
         state.append((path, id(m), type(m),
-                      tuple((n, _storage(p)) for n, p in m._parameters.items()),
-                      tuple((n, _storage(b)) for n, b in m._buffers.items())))
+                      tuple((n, graph_mlp.storage(p)) for n, p in m._parameters.items()),
+                      tuple((n, graph_mlp.storage(b)) for n, b in m._buffers.items())))
     attn = layer.self_attn
     state.append((attn.layer_idx, attn.head_dim, attn.scaling, attn.config._attn_implementation,
                   layer.input_layernorm.variance_epsilon, layer.post_attention_layernorm.variance_epsilon))
@@ -156,33 +135,6 @@ def _sig(t):
 
 # ---- graphs --------------------------------------------------------------------------------
 
-class _Graph:
-    """One captured function (graph_mlp.py pattern): static inputs, side-stream warm-up, private pool."""
-
-    def __init__(self, fn, examples, stream, capture_stream=None):
-        self.static = [t.clone() for t in examples]
-        # Each capture side stream gets its own cuBLAS workspace (CUBLAS_WORKSPACE_CONFIG), which the
-        # graph keeps referencing. capture_stream shares one stream (one workspace) across graphs;
-        # safe because replays are serialized on the replay stream.
-        warm = capture_stream if capture_stream is not None else torch.cuda.Stream(device=examples[0].device)
-        warm.wait_stream(stream)
-        with torch.cuda.stream(warm):
-            for _ in range(3):
-                fn(*self.static)
-        stream.wait_stream(warm)
-        self.graph = torch.cuda.CUDAGraph()
-        with torch.cuda.graph(self.graph, stream=warm):
-            self.out = fn(*self.static)
-        self.replays = 0
-
-    def __call__(self, *args):
-        for s, a in zip(self.static, args, strict=True):
-            s.copy_(a)
-        self.graph.replay()
-        self.replays += 1
-        return self.out
-
-
 class LayerGraphs:
     """SEG1 and SEG2 graphs of one layer for one row count."""
 
@@ -198,7 +150,7 @@ class LayerGraphs:
         self.keepalive = tuple(layer.parameters()) + tuple(layer.buffers())
         self.stream = torch.cuda.current_stream(hidden.device)
         self.signature = (_sig(hidden), _sig(cos), _sig(sin))
-        make = graph_factory if graph_factory is not None else _Graph
+        make = graph_factory if graph_factory is not None else graph_pool.OwnedGraph  # private pool
         self.g1 = make(lambda h, c, s: seg1(layer, h, c, s), [hidden, cos, sin], self.stream, capture_stream)
         self.g2 = make(lambda a, r: seg2(layer, a, r), [hidden, hidden], self.stream, capture_stream)
 
@@ -220,7 +172,7 @@ class SegmentedDecode:
     def capture(self, examples, graph_factory=None):
         """examples: per layer (hidden, cos, sin) from one real decode step; returns setup cost.
 
-        graph_factory(fn, examples, stream, capture_stream) builds each graph (default _Graph; see graph_pool).
+        graph_factory(fn, examples, stream, capture_stream) builds each graph (default graph_pool.OwnedGraph, private pool).
         """
         if self.active:
             raise RuntimeError("capture outside the scope (layers must run their original forward)")
@@ -274,48 +226,44 @@ class SegmentedDecode:
                              position_embeddings=position_embeddings, **kwargs)
             cos, sin = position_embeddings
             residual = hidden_states
-            with _mark("gp/t4_seg1"):
-                q, k, v = g.g1(hidden_states, cos, sin)
+            q, k, v = g.g1(hidden_states, cos, sin)
             # LlamaAttention.forward passes everything except its named parameters on to attention.
             attn_kwargs = {"position_ids": position_ids, "output_attentions": output_attentions,
                            "use_cache": use_cache, **kwargs}
-            with _mark("gp/t4_middle"):
-                attn = attention_middle(layer, q, k, v, hidden_states.shape[:-1], cos, sin, past_key_value,
-                                        cache_position, attention_mask, attn_kwargs)
-            with _mark("gp/t4_seg2"):
-                out = g.g2(attn, residual)
-                if self.own_outputs:
-                    out = out.clone()
+            attn = attention_middle(layer, q, k, v, hidden_states.shape[:-1], cos, sin, past_key_value,
+                                    cache_position, attention_mask, attn_kwargs)
+            out = g.g2(attn, residual)
+            if self.own_outputs:
+                out = out.clone()
             return (out,)
         return forward
 
     def _eligible(self, i, layer, h, cache, output_attentions, position_embeddings):
-        with _mark("gp/t4_guard"):
-            if torch.is_grad_enabled():
-                return "grad", None
-            if _global_hooks():  # S2: registered mid-request; graph replay would skip them
-                return "global_hooks", None
-            if output_attentions:
-                return "output_attentions", None
-            if h.ndim != 3 or h.shape[1] != 1:
-                return "not_decode", None
-            rows = h.shape[0]
-            bank = self.graphs.get(rows)
-            if bank is None or (self.allowed is not None and rows not in self.allowed):
-                return "uncaptured_rows", None
-            g = bank[i]
-            if position_embeddings is None:
-                return "no_position_embeddings", None
-            cos, sin = position_embeddings
-            if (_sig(h), _sig(cos), _sig(sin)) != g.signature:
-                return "input_signature", None
-            if torch.cuda.current_stream(h.device) != g.stream:
-                return "stream", None
-            if not cache_slot_ready(cache, layer.self_attn.layer_idx):
-                return "cache_slot", None
-            if fingerprint(layer) != g.state:
-                return "state", None
-            return None, g
+        if torch.is_grad_enabled():
+            return "grad", None
+        if _global_hooks():  # S2: registered mid-request; graph replay would skip them
+            return "global_hooks", None
+        if output_attentions:
+            return "output_attentions", None
+        if h.ndim != 3 or h.shape[1] != 1:
+            return "not_decode", None
+        rows = h.shape[0]
+        bank = self.graphs.get(rows)
+        if bank is None or (self.allowed is not None and rows not in self.allowed):
+            return "uncaptured_rows", None
+        g = bank[i]
+        if position_embeddings is None:
+            return "no_position_embeddings", None
+        cos, sin = position_embeddings
+        if (_sig(h), _sig(cos), _sig(sin)) != g.signature:
+            return "input_signature", None
+        if torch.cuda.current_stream(h.device) != g.stream:
+            return "stream", None
+        if not cache_slot_ready(cache, layer.self_attn.layer_idx):
+            return "cache_slot", None
+        if fingerprint(layer) != g.state:
+            return "state", None
+        return None, g
 
 
 def _memory():

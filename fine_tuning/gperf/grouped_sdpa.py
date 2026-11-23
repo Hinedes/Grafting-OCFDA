@@ -8,7 +8,6 @@ from contextlib import contextmanager
 from unittest.mock import patch
 
 import torch
-import torch.nn.functional as F
 from transformers.integrations.sdpa_attention import repeat_kv
 from transformers.models.llama import modeling_llama
 

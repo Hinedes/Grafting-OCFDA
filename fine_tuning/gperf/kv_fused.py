@@ -23,7 +23,6 @@ import torch
 from transformers.cache_utils import DynamicCache
 
 ORIGINAL_UPDATE = DynamicCache.update
-ORIGINAL_REORDER = DynamicCache.reorder_cache
 STATS = Counter()
 CHECK = {"on": False}
 

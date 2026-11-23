@@ -17,6 +17,7 @@ capture separate banks for the reference and for this block).
 """
 
 from collections import Counter
+import weakref
 from contextlib import contextmanager, nullcontext
 from unittest.mock import patch
 
@@ -27,7 +28,7 @@ from fine_tuning.ocfda import OCFDALinear
 
 ORIGINAL_FORWARD = OCFDALinear.forward
 STATS = Counter()
-_VERIFIED = {}
+_VERIFIED = {}  # id(support) -> (weakref to that tensor, (data_ptr, version, out_features), ok); dies with it
 
 
 try:  # Triton is only needed on CUDA; CPU-only installs import this module and always take the fallback
@@ -55,13 +56,23 @@ def column_write(dst, idx, src):
 
 
 def _support_ok(support, out_features):
-    key = (id(support), support.data_ptr(), support._version, out_features)
-    ok = _VERIFIED.get(key)
-    if ok is None:
-        s = support.detach().cpu()  # once per support version (outside capture: warm-up runs first)
-        ok = bool(s.ndim == 1 and s.numel() > 0 and int(s.min()) >= 0 and int(s.max()) < out_features
-                  and torch.unique(s).numel() == s.numel() and s.dtype == torch.long)
-        _VERIFIED[key] = ok
+    # The kernel reads idx + k: a contiguous 1-D long tensor of unique in-range indices. Cached per tensor (weakly,
+    # so a freed tensor's id/address cannot be reused by a new one) and re-checked when its storage or version moves.
+    key = (support.data_ptr(), support._version, out_features)
+    hit = _VERIFIED.get(id(support))
+    if hit is not None and hit[0]() is support and hit[1] == key:  # same live tensor, same storage and version
+        return hit[2]
+    s = support.detach()
+    ok = bool(s.ndim == 1 and s.is_contiguous() and s.dtype == torch.long and s.numel() > 0)
+    if ok:
+        c = s.cpu()  # once per support version (outside capture: warm-up runs first)
+        ok = int(c.min()) >= 0 and int(c.max()) < out_features and torch.unique(c).numel() == c.numel()
+    i = id(support)
+
+    def drop(r, i=i):  # the tensor died: its id may now be reused by a different tensor
+        if _VERIFIED.get(i, (None,))[0] is r:
+            del _VERIFIED[i]
+    _VERIFIED[i] = (weakref.ref(support, drop), key, ok)
     return ok
 
 

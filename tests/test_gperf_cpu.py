@@ -254,6 +254,24 @@ def test_graft_support_validity(support, ok):
     assert graft_colwrite._support_ok(support, 8192) is ok
 
 
+def test_strided_support_is_refused():
+    graft_colwrite._VERIFIED.clear()
+    s = torch.tensor([1, 9, 2, 9, 3, 9])[::2]  # values [1, 2, 3] are valid, but the kernel reads idx + k
+    assert not s.is_contiguous() and not graft_colwrite._support_ok(s, 8192)
+    assert graft_colwrite._support_ok(s.contiguous(), 8192)
+
+
+def test_support_verification_dies_with_its_tensor():
+    import gc
+
+    graft_colwrite._VERIFIED.clear()
+    s = torch.tensor([1, 2, 3])
+    assert graft_colwrite._support_ok(s, 8192) and len(graft_colwrite._VERIFIED) == 1
+    del s
+    gc.collect()
+    assert len(graft_colwrite._VERIFIED) == 0  # a later tensor reusing its id/address cannot inherit the result
+
+
 def test_graft_support_reverified_after_in_place_change():
     graft_colwrite._VERIFIED.clear()
     s = torch.tensor([1, 2, 3])

@@ -129,6 +129,36 @@ def test_graft_column_write_is_bitwise_and_mutations_are_detected(setup):
 
 # ---------------------------------------------------------------- graph pool ownership (D gate)
 
+class _PlainSharedPool:
+    """Negative control only: one shared pool with outputs left inside it (the hazard OwnedGraph removes)."""
+
+    def __init__(self):
+        self.handle = torch.cuda.graph_pool_handle()
+
+    def __call__(self, fn, examples, stream, capture_stream=None):
+        class Plain:
+            def __init__(g):
+                g.static = [t.clone() for t in examples]
+                warm = capture_stream if capture_stream is not None else torch.cuda.Stream(device=examples[0].device)
+                warm.wait_stream(stream)
+                with torch.cuda.stream(warm):
+                    for _ in range(3):
+                        fn(*g.static)
+                stream.wait_stream(warm)
+                g.graph = torch.cuda.CUDAGraph()
+                with torch.cuda.graph(g.graph, pool=self.handle, stream=warm):
+                    g.out = fn(*g.static)
+                g.replays = 0
+
+            def __call__(g, *args):
+                for s, a in zip(g.static, args, strict=True):
+                    s.copy_(a)
+                g.graph.replay()
+                g.replays += 1
+                return g.out
+        return Plain()
+
+
 @torch.no_grad()
 @pytest.mark.parametrize("variant,expect_mismatch", [("control", False), ("plain", True), ("owned", False)])
 def test_graph_pool_ownership_under_shuffled_replay(setup, variant, expect_mismatch):
@@ -141,7 +171,7 @@ def test_graph_pool_ownership_under_shuffled_replay(setup, variant, expect_misma
         seg = sd.SegmentedDecode(model, capture_stream=torch.cuda.Stream())
         inputs = encode(tokenizer, model, prompts["gsm8k"])
         ex = sd.decode_examples(model, tokenizer, inputs, _run_generation, 4, step=3)
-        factory = None if variant == "control" else graph_pool.SharedPool(owned=variant == "owned")
+        factory = {"control": None, "plain": _PlainSharedPool(), "owned": graph_pool.SharedPool()}[variant]
         seg.capture(sd.decode_examples(model, tokenizer, inputs, _run_generation, 4), graph_factory=factory)
         bank = seg.graphs[64]
         spans = sorted((t.data_ptr(), t.data_ptr() + t.untyped_storage().nbytes())
