@@ -27,14 +27,30 @@ _EXCLUSIVE = threading.Lock()
 
 def decoder_for(model, **kw):
     """The model's decoder, stored on the model itself: the model <-> decoder cycle is collectable with the model
-    (a global cache keyed by the model would keep it alive). Different options for an existing decoder are refused."""
-    dec = getattr(model, "_gperf_decoder", None)
-    if dec is None:
-        dec = GPerfDecoder(model, **kw)
-        dec.options = dict(kw)
-        model._gperf_decoder = dec
-    elif kw and kw != getattr(dec, "options", {}):
-        raise ValueError(f"decoder_for: options {kw} differ from the existing decoder's {dec.options}")
+    (a global cache keyed by the model would keep it alive). Different options for an existing decoder are refused.
+
+    Captured graphs read the parameter/buffer addresses they were captured against. In-place updates (optimizer
+    steps, load_state_dict's copy_) keep them valid and the decoder is reused; any storage replacement (p.data = ...,
+    .to(), re-materialization) changes the layout, so the old decoder and its pools are dropped and the next
+    generation recaptures (stats["recaptures"])."""
+    from .lifecycle import storage_layout
+
+    old = getattr(model, "_gperf_decoder", None)
+    if old is not None and kw and kw != old.options:
+        raise ValueError(f"decoder_for: options {kw} differ from the existing decoder's {old.options}")
+    layout = storage_layout(model)
+    if old is not None and old.layout == layout:
+        return old
+    opts = kw if old is None else old.options
+    dec = GPerfDecoder(model, **opts)
+    dec.options, dec.layout = dict(opts), layout
+    if old is not None:  # storage replaced: drop the stale graphs and their pools before the next capture
+        dec.stats.update(old.stats)
+        dec.stats["recaptures"] += 1
+        model._gperf_decoder = old = None
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    model._gperf_decoder = dec
     return dec
 
 

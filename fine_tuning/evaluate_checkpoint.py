@@ -31,10 +31,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--generation_batch_size", type=int, default=1)
     parser.add_argument(
         "--decode_backend",
-        choices=["reference", "gperf"],
-        default="reference",
-        help="'gperf' is the opt-in G-PERF backend (batched generation only; this process then enables "
-        "deterministic algorithms, 1 CPU intra-op thread and fill_uninitialized_memory=False for its duration).",
+        choices=["auto", "reference", "gperf"],
+        default="auto",
+        help="'auto' (default) uses the G-PERF backend for batched generation (--generation_batch_size > 1) on a "
+        "supported environment and the unmodified reference path otherwise (unbatched runs, sealed B1 checkpoints, "
+        "CUBLAS_WORKSPACE_CONFIG unset, no CUDA/Triton, changed HF sources); G-PERF itself takes the reference path "
+        "for any request outside its envelope. 'reference' is the unmodified comparison oracle and opt-out; 'gperf' "
+        "forces the backend. With G-PERF this process enables deterministic algorithms, 1 CPU intra-op thread and "
+        "fill_uninitialized_memory=False for its duration.",
     )
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument(
@@ -72,6 +76,10 @@ def main() -> None:
     )
 
     scores = {}
+    requested = args.decode_backend
+    args.decode_backend, auto_reason = resolve_decode_backend(requested, metadata, args.generation_batch_size)
+    if auto_reason:
+        print(f"decode backend: auto -> reference ({auto_reason})")
     if args.decode_backend == "gperf":
         import torch
 
@@ -88,16 +96,34 @@ def main() -> None:
     scores["Average"] = sum(scores.values()) / len(scores)
 
     result = {"checkpoint": args.checkpoint, "metadata": metadata, "accuracy": scores}
-    if args.decode_backend == "gperf":  # the default path's output is unchanged
+    if args.decode_backend == "gperf":  # a reference-path run (explicit or resolved by auto) writes unchanged output
         from .gperf.backend import decoder_for
 
         result["decode_backend"] = args.decode_backend
+        result["decode_backend_selection"] = {"requested": requested, "resolved": "gperf"}
         result["gperf_stats"] = dict(decoder_for(model).stats)
     result_path = os.path.join(output_dir, "accuracy.json")
     with open(result_path, "w", encoding="utf-8") as result_file:
         json.dump(result, result_file, indent=2, sort_keys=True)
     print(json.dumps(scores, indent=2, sort_keys=True))
     print("Wrote", result_path)
+
+
+def resolve_decode_backend(requested: str, metadata: dict, generation_batch_size: int):
+    """(backend, reason): 'auto' becomes 'gperf' only where the backend can apply at all; otherwise 'reference'
+    and the reason. Explicit choices are returned unchanged."""
+    if requested != "auto":
+        return requested, None
+    if metadata.get("protocol") == B1_PROTOCOL:
+        return "reference", "sealed_b1_protocol"
+    if generation_batch_size <= 1:
+        return "reference", "unbatched"
+    if os.environ.get("CUBLAS_WORKSPACE_CONFIG") not in (":4096:8", ":16:8"):
+        return "reference", "cublas_workspace_config_unset"  # deterministic cuBLAS (G-PERF's setting) requires it
+    from .gperf.compat import environment_reason
+
+    reason = environment_reason()
+    return ("reference", reason) if reason else ("gperf", None)
 
 
 def _evaluate_all(args, model, tokenizer, output_dir, dataset_dir, resume_progress, scores) -> None:
