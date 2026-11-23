@@ -261,6 +261,19 @@ def test_strided_support_is_refused():
     assert graft_colwrite._support_ok(s.contiguous(), 8192)
 
 
+def test_support_metadata_swap_is_rechecked():
+    """Active probe: same tensor, same data_ptr and (possibly) same version, but a different stride via .data."""
+    graft_colwrite._VERIFIED.clear()
+    store = torch.arange(6)
+    s = store[:3].clone()
+    s.data = store[:3]                      # contiguous view: [0, 1, 2]
+    assert graft_colwrite._support_ok(s, 8192)
+    ptr = s.data_ptr()
+    s.data = store[::2]                     # same pointer, stride 2: [0, 2, 4] — the kernel would read [0, 1, 2]
+    assert s.data_ptr() == ptr and not s.is_contiguous()
+    assert graft_colwrite._support_ok(s, 8192) is False
+
+
 def test_support_verification_dies_with_its_tensor():
     import gc
 

@@ -127,6 +127,54 @@ def test_graft_column_write_is_bitwise_and_mutations_are_detected(setup):
             check(p, x)
 
 
+@torch.no_grad()
+def test_support_metadata_swap_falls_back_bitwise():
+    """Active probe: a validated support swapped (same pointer) to a strided view must take the eager path, bitwise."""
+    from fine_tuning.gperf import graft_colwrite as gc
+    from fine_tuning.ocfda import OCFDALinear
+
+    torch.manual_seed(0)
+    p = OCFDALinear(torch.nn.Linear(64, 256, bias=False).to("cuda", torch.bfloat16), "gate_proj", support=range(57))
+    p.graft_delta.normal_()
+    store = torch.arange(114, device="cuda")
+    p.graft_support.data = store[:57]
+    x = torch.randn(8, 64, device="cuda", dtype=torch.bfloat16)
+    gc._VERIFIED.clear()
+    for strided, kernel in ((False, 1), (True, 0)):
+        if strided:
+            p.graft_support.data = store[::2]   # same data_ptr, stride 2, valid unique in-range values
+            assert not p.graft_support.is_contiguous()
+        gc.STATS.clear()
+        ref = gc.ORIGINAL_FORWARD(p, x)
+        with gc.scope():
+            got = OCFDALinear.forward(p, x)
+        assert bits(ref, got) == 0
+        assert gc.STATS["kernel"] == kernel and gc.STATS["fallback"] == 1 - kernel
+
+
+@torch.no_grad()
+def test_strided_support_takes_the_reference_path(setup):
+    from fine_tuning.evaluate import _run_generation
+    from fine_tuning.gperf import process
+    from fine_tuning.gperf.backend import GPerfDecoder
+
+    model, tokenizer, prompts = setup
+    inputs = encode(tokenizer, model, prompts["AddSub"][:8])
+    ref = _run_generation(model, inputs, tokenizer, 4, 16).sequences
+    s = model.model.layers[0].mlp.gate_proj.graft_support
+    original = s.data
+    store = torch.empty(2 * original.numel(), dtype=original.dtype, device=original.device)
+    store[::2] = original
+    s.data = store[::2]  # identical values, not contiguous
+    try:
+        with process.evaluator_process():
+            dec = GPerfDecoder(model)
+            got = dec.generate(inputs, tokenizer, 4, 16, _run_generation).sequences
+        assert dec.last_run == {"path": "reference", "reason": "graft_state"} and torch.equal(got, ref)
+    finally:
+        s.data = original
+
+
 # ---------------------------------------------------------------- graph pool ownership (D gate)
 
 class _PlainSharedPool:

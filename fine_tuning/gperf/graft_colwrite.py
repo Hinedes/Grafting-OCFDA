@@ -28,7 +28,7 @@ from fine_tuning.ocfda import OCFDALinear
 
 ORIGINAL_FORWARD = OCFDALinear.forward
 STATS = Counter()
-_VERIFIED = {}  # id(support) -> (weakref to that tensor, (data_ptr, version, out_features), ok); dies with it
+_VERIFIED = {}  # id(support) -> (weakref to that tensor, layout/version key, ok); dies with the tensor
 
 
 try:  # Triton is only needed on CUDA; CPU-only installs import this module and always take the fallback
@@ -58,7 +58,8 @@ def column_write(dst, idx, src):
 def _support_ok(support, out_features):
     # The kernel reads idx + k: a contiguous 1-D long tensor of unique in-range indices. Cached per tensor (weakly,
     # so a freed tensor's id/address cannot be reused by a new one) and re-checked when its storage or version moves.
-    key = (support.data_ptr(), support._version, out_features)
+    # .data can swap a tensor's layout without moving its pointer or version: the key covers the full layout
+    key = (support.data_ptr(), tuple(support.shape), support.stride(), support.dtype, support._version, out_features)
     hit = _VERIFIED.get(id(support))
     if hit is not None and hit[0]() is support and hit[1] == key:  # same live tensor, same storage and version
         return hit[2]

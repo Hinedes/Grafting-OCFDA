@@ -4,7 +4,7 @@ Anything outside the validated envelope returns a reason, and the backend then r
 path instead of an unverified optimization. The envelope is what the G-PERF gates and the 120-prompt cohort
 validation covered: torch 2.11.x (CUDA), transformers 4.48.3, compute capability 12.0, Triton available,
 Llama 16 layers / 32 query heads / 8 KV heads / head_dim 64 with SDPA, BF16, every MLP projection an attached
-OCFDALinear on the deterministic (non-fast) path, eval mode, beam search with 4 beams over 32 or 64 rows, at most
+OCFDALinear on the deterministic (non-fast) path with a contiguous support, eval mode, beam search with 4 beams over 32 or 64 rows, at most
 256 new tokens, a left-padded 2-D 0/1 mask, padded prompts of at most MAX_PROMPT_TOKENS, inside
 process.evaluator_process(), one G-PERF generation at a time per process. Library functions that blocks copy or depend on are pinned by
 source fingerprint (sha256 of the dedented, right-stripped inspect.getsource text).
@@ -152,7 +152,8 @@ def request_reason(model, inputs, num_beams, max_new_tokens):
     for layer in model.model.layers:
         for name in ("gate_proj", "up_proj", "down_proj"):
             p = getattr(layer.mlp, name)
-            if type(p) is not OCFDALinear or not p.graft_enabled or p.fast_path:
+            if (type(p) is not OCFDALinear or not p.graft_enabled or p.fast_path
+                    or not p.graft_support.is_contiguous()):  # the validated envelope: contiguous supports only
                 return "graft_state"
     ids = inputs.get("input_ids")
     if ids is None or not ids.is_cuda or inputs.get("attention_mask") is None or "inputs_embeds" in inputs:
