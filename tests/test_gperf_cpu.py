@@ -339,6 +339,41 @@ def test_compat_request_requires_evaluator_process():
     assert compat.request_reason(object(), {}, 4, 256) == "not_in_evaluator_process"
 
 
+@HF_4483
+def test_request_rejects_layers_the_capture_contract_refuses(monkeypatch):
+    """bd64491 runtime review: a projection forward hook passed request_reason, then LayerGraphs refused the capture
+    (fingerprint None) in the middle of the request. The request guard now applies the capture contract itself."""
+    from fine_tuning.gperf import state
+    from fine_tuning.ocfda import OCFDALinear
+
+    m = _tiny().to(torch.bfloat16)
+    for layer in m.model.layers:
+        for name in state.PROJECTIONS:
+            setattr(layer.mlp, name, OCFDALinear(getattr(layer.mlp, name), name, support=[1, 5, 7]))
+    m.eval()  # new OCFDALinear modules start in training mode
+    monkeypatch.setattr(process, "active", lambda: True)
+    monkeypatch.setattr(compat, "LLAMA", {})  # the tiny shape stands in for the pinned 1B config
+    monkeypatch.setattr(torch.utils.deterministic, "fill_uninitialized_memory", False)
+    inputs = {"input_ids": torch.zeros(1, 4, dtype=torch.long), "attention_mask": torch.ones(1, 4, dtype=torch.long)}
+    prev = torch.are_deterministic_algorithms_enabled()
+    torch.use_deterministic_algorithms(True)
+    try:
+        assert compat.request_reason(m, inputs, 4, 8) == "inputs"  # control: capturable; CPU inputs refused later
+        h = m.model.layers[1].self_attn.q_proj.register_forward_hook(lambda *a: None)
+        assert sd.fingerprint(m.model.layers[1]) is None  # what LayerGraphs would refuse mid-capture
+        assert compat.request_reason(m, inputs, 4, 8) == "layer_state"
+        h.remove()
+        m.model.layers[0].mlp.down_proj.forward = m.model.layers[0].mlp.down_proj.forward  # instance override
+        assert compat.request_reason(m, inputs, 4, 8) == "layer_state"
+        del m.model.layers[0].mlp.down_proj.forward
+        m.model.layers[0].mlp.act_fn.train()  # a submodule left in training mode under an eval model
+        assert compat.request_reason(m, inputs, 4, 8) == "layer_state"
+        m.model.layers[0].mlp.act_fn.eval()
+        assert compat.request_reason(m, inputs, 4, 8) == "inputs"
+    finally:
+        torch.use_deterministic_algorithms(prev)
+
+
 def test_fingerprint_table_names_resolve():
     assert set(compat.FINGERPRINTS) == set(compat._targets())
     assert all(len(v) == 64 for v in compat.FINGERPRINTS.values())
