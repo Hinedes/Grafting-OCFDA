@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pytest
 import torch
 import transformers
+from transformers.loss.loss_utils import ForCausalLMLoss
 
 from fine_tuning import liger_exact as LE
 
@@ -58,11 +59,12 @@ class _Model(torch.nn.Module):
         super().__init__()
         self.lm_head = torch.nn.Linear(4, 6, bias=False)
         self.lm_head.weight.requires_grad_(False)
-        self.config = SimpleNamespace()
+        self.config = SimpleNamespace(vocab_size=6)
 
 
-class LlamaForCausalLM(_Model):
-    pass
+class LlamaForCausalLM(_Model):  # stands in for HF's: its forward and loss function are the stock ones
+    forward = transformers.LlamaForCausalLM.forward
+    loss_function = staticmethod(ForCausalLMLoss)
 
 
 def _bias(m):
@@ -85,6 +87,41 @@ def _override(m):
     m.forward = lambda *a, **k: None
 
 
+class _ScaledHead(torch.nn.Linear):  # a custom head: the exact path would use .weight and skip this forward
+    def forward(self, x):
+        return super().forward(x) * 0.5
+
+
+def _head_subclass(m):
+    head = _ScaledHead(4, 6, bias=False)
+    head.weight = m.lm_head.weight
+    m.lm_head = head
+
+
+def _head_forward_override(m):
+    m.lm_head.forward = lambda x: torch.nn.functional.linear(x, m.lm_head.weight) * 0.5
+
+
+def _model_backward_hook(m):
+    m.register_backward_hook(lambda *a: None)
+
+
+def _model_full_backward_hook(m):
+    m.register_full_backward_hook(lambda *a: None)
+
+
+def _model_backward_pre_hook(m):
+    m.register_full_backward_pre_hook(lambda *a: None)
+
+
+def _loss_override(m):
+    m.loss_function = lambda *a, **k: torch.zeros(())
+
+
+def _vocab(m):
+    m.config.vocab_size = 7
+
+
 @pytest.mark.parametrize("training,grad,cls,inputs,reason,mutate", [
     (False, True, LlamaForCausalLM, {}, "not_training", None),
     (True, False, LlamaForCausalLM, {}, "not_training", None),
@@ -92,7 +129,14 @@ def _override(m):
     (True, True, LlamaForCausalLM, {}, "lm_head_bias", _bias),
     (True, True, LlamaForCausalLM, {}, "lm_head_trainable", _trainable),
     (True, True, LlamaForCausalLM, {}, "lm_head_hooks", _head_hook),
+    (True, True, LlamaForCausalLM, {}, "loss_function", _loss_override),
+    (True, True, LlamaForCausalLM, {}, "vocab_size", _vocab),
+    (True, True, LlamaForCausalLM, {}, "lm_head_type", _head_subclass),
+    (True, True, LlamaForCausalLM, {}, "lm_head_forward_override", _head_forward_override),
     (True, True, LlamaForCausalLM, {}, "model_hooks", _model_hook),
+    (True, True, LlamaForCausalLM, {}, "model_hooks", _model_backward_hook),
+    (True, True, LlamaForCausalLM, {}, "model_hooks", _model_full_backward_hook),
+    (True, True, LlamaForCausalLM, {}, "model_hooks", _model_backward_pre_hook),
     (True, True, LlamaForCausalLM, {}, "forward_override", _override),
     (True, True, LlamaForCausalLM, {}, "not_cuda", None),
 ])
@@ -113,6 +157,7 @@ def test_compute_loss_routes_to_eager_with_reason(training, grad, cls, inputs, r
     (lambda t: setattr(t.accelerator, "distributed_type", "MULTI_GPU"), "distributed"),
     (lambda t: setattr(t.args, "n_gpu", 2), "distributed"),
     (lambda t: setattr(t, "model_accepts_loss_kwargs", False), "loss_kwargs"),
+    (lambda t: setattr(t.args, "past_index", 0), "past_index"),
 ])
 def test_trainer_level_fallbacks(setup, reason):
     t = _trainer()
@@ -262,3 +307,72 @@ def test_b1_path_keeps_frozen_defaults():
     pkg = pathlib.Path(finetune.__file__).parent
     for name in ("run_b1.py", "math_experiment_tables.py", "parallel_eval.py"):
         assert not option.search((pkg / name).read_text()), name
+
+
+def test_real_model_loss_overrides_are_rejected():
+    """The loss-substitution contract on a real (tiny) HF LlamaForCausalLM: anything that changes what
+    model(**inputs).loss computes routes to eager with a reason; the stock model reaches the device check."""
+    from transformers import LlamaConfig
+
+    torch.manual_seed(0)
+    cfg = LlamaConfig(vocab_size=32, hidden_size=16, intermediate_size=32, num_hidden_layers=1, num_attention_heads=2,
+                      num_key_value_heads=1, max_position_embeddings=16)
+    labels = torch.zeros(1, 8, dtype=torch.long)
+
+    def fresh():
+        m = transformers.LlamaForCausalLM(cfg)
+        m.lm_head.weight.requires_grad_(False)
+        return m
+
+    assert LE.ineligible(fresh(), labels) == "not_cuda"  # control: every contract check passes on CPU
+
+    class LlamaForCausalLM(transformers.LlamaForCausalLM):  # same class name, custom forward / loss
+        def forward(self, *a, **k):
+            out = super().forward(*a, **k)
+            out.loss = out.loss * 2
+            return out
+
+    sub = LlamaForCausalLM(cfg)
+    sub.lm_head.weight.requires_grad_(False)
+    assert LE.ineligible(sub, labels) == "model_forward"
+    m = fresh()
+    m.loss_function = lambda logits, labels, vocab_size, **k: logits.float().mean()  # the HF setter
+    assert LE.ineligible(m, labels) == "loss_function"
+    m = fresh()
+    m.loss_type = "ForTokenClassification"  # a different mapped loss
+    assert LE.ineligible(m, labels) == "loss_function"
+    m = fresh()
+    m.config.vocab_size = 33
+    assert LE.ineligible(m, labels) == "vocab_size"
+
+
+def test_post_import_class_level_forward_patches_are_rejected(monkeypatch):
+    """PR #3 review (r4675237653): a class-level patch made after liger_exact's import rebinds the class attribute,
+    so a guard comparing against the live class followed the patch. The snapshots must not; restoring re-qualifies."""
+    from transformers import LlamaConfig
+    from transformers.models.llama import modeling_llama
+
+    torch.manual_seed(0)
+    cfg = LlamaConfig(vocab_size=32, hidden_size=16, intermediate_size=32, num_hidden_layers=1, num_attention_heads=2,
+                      num_key_value_heads=1, max_position_embeddings=16)
+    m = transformers.LlamaForCausalLM(cfg)
+    m.lm_head.weight.requires_grad_(False)
+    labels = torch.zeros(1, 8, dtype=torch.long)
+    assert LE.ineligible(m, labels) == "not_cuda"  # control: every contract check passes on CPU
+    stock = modeling_llama.LlamaForCausalLM.forward
+
+    def doubled(self, *a, **k):
+        out = stock(self, *a, **k)
+        out.loss = out.loss * 2
+        return out
+
+    monkeypatch.setattr(modeling_llama.LlamaForCausalLM, "forward", doubled)
+    assert type(m).forward is doubled
+    assert LE.ineligible(m, labels) == "model_forward"
+    monkeypatch.undo()
+    assert LE.ineligible(m, labels) == "not_cuda"
+    linear = torch.nn.Linear.forward
+    monkeypatch.setattr(torch.nn.Linear, "forward", lambda self, x: linear(self, x) * 0.5)
+    assert LE.ineligible(m, labels) == "lm_head_forward_override"
+    monkeypatch.undo()
+    assert LE.ineligible(m, labels) == "not_cuda"

@@ -36,6 +36,13 @@ from collections import Counter
 import torch
 import transformers
 from transformers import Trainer
+from transformers.loss.loss_utils import ForCausalLMLoss as _HF_CAUSAL_LM_LOSS
+from transformers.models.llama.modeling_llama import LlamaForCausalLM as _HF_LLAMA
+
+# The functions themselves, taken at import: a later class-level patch rebinds the class attribute, so comparing
+# against _HF_LLAMA.forward / torch.nn.Linear.forward would follow the patch on both sides.
+_HF_LLAMA_FORWARD = _HF_LLAMA.forward
+_LINEAR, _LINEAR_FORWARD = torch.nn.Linear, torch.nn.Linear.forward
 
 REDUCTION_MEAN, REDUCTION_SUM = 1, 2  # at::Reduction
 IGNORE_INDEX = -100
@@ -141,14 +148,25 @@ def ineligible(model, labels) -> str | None:
     """Reason the exact chunked head cannot stand in for HF's eager loss, or None."""
     if type(model).__name__ != "LlamaForCausalLM":
         return "model_type"
+    if type(model).forward is not _HF_LLAMA_FORWARD:  # the exact path reproduces HF 4.48.3's forward, not another
+        return "model_forward"
+    if getattr(model, "loss_function", None) is not _HF_CAUSAL_LM_LOSS:  # _loss_function / loss_type overrides
+        return "loss_function"
     head = model.lm_head
+    if type(head) is not _LINEAR:  # the exact path uses head.weight and never calls head.forward
+        return "lm_head_type"
+    if "forward" in vars(head) or type(head).forward is not _LINEAR_FORWARD:
+        return "lm_head_forward_override"
     if head.bias is not None:
         return "lm_head_bias"
+    if getattr(model.config, "vocab_size", None) != head.weight.shape[0]:  # eager views logits by config.vocab_size
+        return "vocab_size"
     if head.weight.requires_grad:
         return "lm_head_trainable"
     if head._forward_hooks or head._forward_pre_hooks or head._backward_hooks or head._backward_pre_hooks:
         return "lm_head_hooks"
-    if model._forward_hooks or model._forward_pre_hooks:  # the exact path calls model.model, not model
+    if (model._forward_hooks or model._forward_pre_hooks or model._backward_hooks
+            or model._backward_pre_hooks):  # the exact path calls model.model, not model
         return "model_hooks"
     if "forward" in vars(model) and "_original_forward" not in vars(model):  # Accelerate's wrapper is replicated
         return "forward_override"
@@ -200,6 +218,8 @@ class ExactChunkedLossTrainer(Trainer):
             reason = "distributed"  # the exact path calls the unwrapped model: DDP/FSDP/DeepSpeed would be bypassed
         elif not self.model_accepts_loss_kwargs:
             reason = "loss_kwargs"  # HF then computes a mean loss and rescales by gradient accumulation itself
+        elif getattr(self.args, "past_index", -1) >= 0:
+            reason = "past_index"  # eager stores outputs[past_index] in self._past; the exact path has no such output
         reason = reason or ineligible(inner, inputs.get("labels"))
         amp = {"bf16": torch.bfloat16, "fp16": torch.float16}.get(getattr(self.accelerator, "mixed_precision", "no"))
         if reason is None and amp is not None and amp != inner.lm_head.weight.dtype:

@@ -21,6 +21,7 @@ import torch
 from transformers.generation import utils as generation_utils
 
 from . import compat, graft_colwrite, graph_pool, grouped_sdpa, host_shadow, kv_fused, prep_hoist, scorer, segmented
+from .lifecycle import outside_view
 
 _EXCLUSIVE = threading.Lock()
 
@@ -99,7 +100,8 @@ class GPerfDecoder:
             if reason is not None:
                 self.stats["reference:" + reason] += 1
                 self.last_run = {"path": "reference", "reason": reason}
-                return run_generation(self.model, inputs, tokenizer, num_beams, max_new_tokens)
+                with outside_view(self.model):  # the prepared forward, as an explicit reference request runs it
+                    return run_generation(self.model, inputs, tokenizer, num_beams, max_new_tokens)
             return self._generate(inputs, tokenizer, num_beams, max_new_tokens, run_generation, scorer_hook)
 
     def _generate(self, inputs, tokenizer, num_beams, max_new_tokens, run_generation, scorer_hook):

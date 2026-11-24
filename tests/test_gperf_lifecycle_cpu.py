@@ -120,23 +120,94 @@ def test_decoder_for_reuses_on_inplace_and_recaptures_on_storage_replacement():
     assert decoder_for(m) is d2
 
 
-def test_generate_batch_evaluates_a_wrapped_model_through_its_own_forward():
+def test_generate_batch_rejected_request_runs_like_explicit_reference_accepted_one_through_the_view():
+    """A request G-PERF rejects runs the model as an explicit reference request does (Accelerate's prepared forward,
+    the caller's modes and grad mode); an accepted one runs through evaluation_view (own forward, eval, no grad).
+    Both restore the same wrapper object, modes and grad mode, also after an exception."""
     from fine_tuning.evaluate import _generate_batch
+    from fine_tuning.gperf.backend import GPerfDecoder
 
     log, seen = [], []
     m = Tiny()
     w = wrapped(m, log)
     m.train()
+    ids = {"input_ids": torch.zeros(1, 2, dtype=torch.long)}
 
     def run(model, inputs, tok, beams, new):
-        seen.append((model.__dict__["forward"] == model._original_forward, model.training, torch.is_grad_enabled()))
+        seen.append((model.__dict__["forward"] is w, model.training, torch.is_grad_enabled()))
         model(torch.ones(1, 4))
         return "out"
 
+    def accepted(self, inputs, tok, beams, new, run_generation, scorer_hook):
+        return run_generation(self.model, inputs, tok, beams, new)
+
     with patch("fine_tuning.evaluate._run_generation", run):
-        assert _generate_batch(m, {"input_ids": torch.zeros(1, 2, dtype=torch.long)}, None, 4, 8, "auto") == "out"
-        with pytest.raises(RuntimeError):
-            with patch("fine_tuning.gperf.backend.GPerfDecoder.generate", side_effect=RuntimeError("boom")):
-                _generate_batch(m, {"input_ids": torch.zeros(1, 2, dtype=torch.long)}, None, 4, 8, "gperf")
-    assert seen == [(True, False, False)] and log == []
+        assert _generate_batch(m, ids, None, 4, 8, "reference") == "out"
+        assert _generate_batch(m, ids, None, 4, 8, "auto") == "out"  # rejected on CPU: no_cuda
+        assert m._gperf_decoder.last_run["path"] == "reference"
+        with patch.object(GPerfDecoder, "unsupported_reason", return_value=None), \
+                patch.object(GPerfDecoder, "_generate", accepted):
+            assert _generate_batch(m, ids, None, 4, 8, "gperf") == "out"
+        assert seen == [(True, True, True), (True, True, True), (False, False, False)]
+        assert log == ["wrapper", "wrapper"]
+        for exc_patch in (patch("fine_tuning.evaluate._run_generation", side_effect=RuntimeError("boom")),
+                          patch.object(GPerfDecoder, "generate", side_effect=RuntimeError("boom"))):
+            with pytest.raises(RuntimeError), exc_patch:
+                _generate_batch(m, ids, None, 4, 8, "auto")
+            assert m.__dict__["forward"] is w and m.training and torch.is_grad_enabled() and LC._ACTIVE == {}
     assert m.__dict__["forward"] is w and m.training and torch.is_grad_enabled()
+
+
+def test_outside_view_restores_the_view_after_normal_and_exceptional_exit():
+    log = []
+    m = Tiny()
+    w = wrapped(m, log)
+    m.train()
+    m.b.eval()  # mixed modes survive
+    with LC.evaluation_view(m):
+        for fail in (False, True):
+            try:
+                with LC.outside_view(m):
+                    assert m.__dict__["forward"] is w and m.training and not m.b.training and torch.is_grad_enabled()
+                    if fail:
+                        raise KeyError("x")
+            except KeyError:
+                pass
+            assert m.__dict__["forward"] == m._original_forward and not m.training and not torch.is_grad_enabled()
+    assert m.__dict__["forward"] is w and m.training and not m.b.training and LC._ACTIVE == {}
+    with LC.outside_view(m):  # no view: no-op
+        assert m.__dict__["forward"] is w
+
+
+def test_auto_fallback_is_bitwise_explicit_reference_under_accelerate_bf16_autocast():
+    """Regression (PR #2 review): FP32 parameters + Accelerate BF16 autocast (the SIFT training configuration). The
+    rejected auto request used to run inside evaluation_view, i.e. without autocast, and diverged from reference."""
+    accelerate = pytest.importorskip("accelerate")
+    from types import SimpleNamespace
+
+    from transformers import LlamaConfig, LlamaForCausalLM
+
+    from fine_tuning.evaluate import _generate_batch
+
+    torch.manual_seed(0)
+    cfg = LlamaConfig(vocab_size=64, hidden_size=32, intermediate_size=64, num_hidden_layers=2, num_attention_heads=4,
+                      num_key_value_heads=2, max_position_embeddings=64)
+    m = accelerate.Accelerator(cpu=True, mixed_precision="bf16").prepare(LlamaForCausalLM(cfg))
+    assert m.dtype == torch.float32 and "_original_forward" in vars(m)
+    m.train()
+    from transformers.generation import utils as gu
+    from transformers.generation.beam_search import BeamSearchScorer
+
+    from fine_tuning.gperf.validate_cohort import journal_hook
+
+    tok = SimpleNamespace(pad_token_id=0, eos_token_id=1)
+    inputs = {"input_ids": torch.randint(2, 64, (2, 5)), "attention_mask": torch.ones(2, 5, dtype=torch.long)}
+    jr, jg = [], []  # raw bits of every beam step's scores, tokens and indices
+    with patch.object(gu, "BeamSearchScorer", journal_hook(jr)(BeamSearchScorer)):
+        ref = _generate_batch(m, inputs, tok, 4, 6, "reference")
+    with patch.object(gu, "BeamSearchScorer", journal_hook(jg)(BeamSearchScorer)):
+        got = _generate_batch(m, inputs, tok, 4, 6, "auto")
+    assert m._gperf_decoder.last_run["path"] == "reference"
+    assert jr and jg == jr
+    assert torch.equal(got.sequences, ref.sequences)
+    assert m.training

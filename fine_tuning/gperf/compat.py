@@ -155,6 +155,10 @@ def request_reason(model, inputs, num_beams, max_new_tokens):
             if (type(p) is not OCFDALinear or not p.graft_enabled or p.fast_path
                     or not p.graft_support.is_contiguous()):  # the validated envelope: contiguous supports only
                 return "graft_state"
+    from .segmented import fingerprint  # the capture contract itself (hooks, forward overrides, modes, types)
+
+    if any(fingerprint(layer) is None for layer in model.model.layers):
+        return "layer_state"
     ids = inputs.get("input_ids")
     if ids is None or not ids.is_cuda or inputs.get("attention_mask") is None or "inputs_embeds" in inputs:
         return "inputs"
