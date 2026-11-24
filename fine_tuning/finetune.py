@@ -651,8 +651,13 @@ def train(
     if load_from_checkpoints and checkpoint is None:
         checkpoint = last_checkpoint
     head_stats0 = Counter(_exact_head().STATS)
+    session_start = _SessionStart()
+    trainer.add_callback(session_start)
     trainer.train(resume_from_checkpoint=checkpoint)
-    loss_head_report = _loss_head_report(loss_head, Counter(_exact_head().STATS) - head_stats0, liger_chunk_mem_const)
+    session = {"resumed_from_checkpoint": checkpoint, "start_global_step": session_start.global_step,
+               "end_global_step": trainer.state.global_step}
+    loss_head_report = _loss_head_report(loss_head, Counter(_exact_head().STATS) - head_stats0, liger_chunk_mem_const,
+                                         session)
     model.loss_head_report = loss_head_report
     print("loss head:", json.dumps(loss_head_report, sort_keys=True))
 
@@ -796,9 +801,22 @@ def _source_revision() -> dict:
     return rev
 
 
-def _loss_head_report(requested, stats, chunk_mem_const) -> dict:
-    """Requested vs actual training loss head. stats: the exact head's counter delta over this run."""
-    report = {"requested": requested, "chunk_mem_const": int(chunk_mem_const), "source": _source_revision()}
+class _SessionStart(transformers.TrainerCallback):
+    """Records the global step this training session starts at (on_train_begin runs after a resumed state loads).
+    Not an ExportableState, so it adds nothing to checkpoints."""
+
+    global_step = None
+
+    def on_train_begin(self, args, state, control, **kwargs):
+        self.global_step = state.global_step
+
+
+def _loss_head_report(requested, stats, chunk_mem_const, session=None) -> dict:
+    """Requested vs actual training loss head for this training session only (one train() call, the global steps
+    in session): actual, training_calls, fallback_reasons, eval_loss_calls_eager and backward count this process's
+    calls. A resumed run's earlier sessions are not included; the counters are deliberately not checkpointed."""
+    report = {"requested": requested, "scope": "training_session", "session": session,
+              "chunk_mem_const": int(chunk_mem_const), "source": _source_revision()}
     if requested in ("eager", "liger"):
         report.update(actual=requested, fallback_reasons={},
                       exactness="non-exact legacy diagnostic (Liger FLCE)" if requested == "liger"

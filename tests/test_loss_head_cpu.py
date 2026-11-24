@@ -167,6 +167,23 @@ def test_loss_head_report():
     assert liger["actual"] == "liger" and "non-exact" in liger["exactness"]
 
 
+def test_loss_head_report_is_session_scoped():
+    """A resumed run reports only its own session (the counters are not checkpointed), and says so."""
+    from transformers.trainer_callback import ExportableState
+
+    from fine_tuning.finetune import _loss_head_report, _SessionStart
+
+    start = _SessionStart()
+    start.on_train_begin(None, SimpleNamespace(global_step=2), None)  # HF calls it after loading resumed state
+    session = {"resumed_from_checkpoint": "out/checkpoint-2", "start_global_step": start.global_step,
+               "end_global_step": 5}
+    for head, stats in (("auto", Counter({"exact_head": 3, "backward_precomputed": 3})), ("eager", Counter())):
+        r = _loss_head_report(head, stats, 8, session)
+        assert r["scope"] == "training_session" and r["session"] == session
+    assert r["session"]["start_global_step"] == 2
+    assert not isinstance(start, ExportableState)  # adds no checkpoint state
+
+
 @pytest.mark.parametrize("kw", [dict(use_liger_loss=True, loss_head="auto"), dict(loss_head="fused")])
 def test_train_rejects_conflicting_or_unknown_heads(kw):
     from fine_tuning.finetune import train
