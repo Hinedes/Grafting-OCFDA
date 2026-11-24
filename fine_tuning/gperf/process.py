@@ -17,29 +17,77 @@ from contextlib import contextmanager
 
 import torch
 
-_STATE = {"active": False, "reference": None}
+_STATE = {"active": False, "reference": None, "dedicated": False}
+# torch.backends nodes of the fp32_precision API (torch >= 2.9; absent nodes are skipped)
+_NODES = ("", "cuda.matmul", "cudnn", "cudnn.conv", "cudnn.rnn", "mkldnn", "mkldnn.matmul", "mkldnn.conv", "mkldnn.rnn")
 
 
 def active():
     return _STATE["active"]
 
 
+def _nodes():
+    found = []
+    for path in _NODES:
+        node = torch.backends
+        for part in filter(None, path.split(".")):
+            node = getattr(node, part, None)
+        if hasattr(node, "fp32_precision"):
+            found.append(node)
+    return found
+
+
+def _read(get):
+    try:
+        return get()
+    except RuntimeError:  # torch raises reading a legacy precision flag once the new API set that backend
+        return None
+
+
+def _precision():
+    """The whole fp32 precision state, as readable: matmul precision ("medium" included), the legacy TF32 flags (None
+    when torch refuses to read them) and every fp32_precision node."""
+    return (_read(torch.get_float32_matmul_precision), _read(lambda: torch.backends.cudnn.allow_tf32),
+            _read(lambda: torch.backends.cuda.matmul.allow_tf32), tuple(n.fp32_precision for n in _nodes()))
+
+
+def _restore_precision(state):
+    """Exact for every state probed on torch 2.11 (defaults, legacy flags, set_float32_matmul_precision including
+    "medium", the new API at the global, matmul, cuDNN or conv node), getter readability included: the legacy setters
+    restore what was readable, then the nodes they left different are written back."""
+    if _precision() == state:
+        return
+    matmul, cudnn, _, values = state
+    if matmul is not None:
+        torch.set_float32_matmul_precision(matmul)
+    if cudnn is not None:
+        torch.backends.cudnn.allow_tf32 = cudnn
+    for node, value in zip(_nodes(), values):
+        if node.fp32_precision != value:
+            node.fp32_precision = value
+
+
 def _settings():
-    try:  # the CLI's legacy TF32 flags; torch raises reading them once a process used the new fp32_precision API
-        tf32 = torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32
-    except RuntimeError:  # then they are left to that API: not saved, not restored
-        tf32 = None, None
     return (torch.are_deterministic_algorithms_enabled(), torch.is_deterministic_algorithms_warn_only_enabled(),
-            *tf32, torch.get_num_threads(), torch.utils.deterministic.fill_uninitialized_memory)
+            torch.get_num_threads(), torch.utils.deterministic.fill_uninitialized_memory, _precision())
 
 
 def _apply(settings):
-    det, warn_only, tf32, cudnn_tf32, threads, fill = settings
+    det, warn_only, threads, fill, precision = settings
     torch.use_deterministic_algorithms(det, warn_only=warn_only)
-    if tf32 is not None:
-        torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32 = tf32, cudnn_tf32
     torch.set_num_threads(threads)
     torch.utils.deterministic.fill_uninitialized_memory = fill
+    _restore_precision(precision)
+
+
+def _enter(dedicated):
+    if dedicated:  # the qualified CLI's writes, unchanged
+        torch.use_deterministic_algorithms(True)
+        torch.backends.cuda.matmul.allow_tf32 = torch.backends.cudnn.allow_tf32 = False
+    if not torch.are_deterministic_algorithms_enabled():
+        raise RuntimeError("the G-PERF backend is validated only with torch.use_deterministic_algorithms(True)")
+    torch.set_num_threads(1)
+    torch.utils.deterministic.fill_uninitialized_memory = False
 
 
 @contextmanager
@@ -48,17 +96,16 @@ def evaluator_process(dedicated=False):
         raise RuntimeError("evaluator_process is not reentrant")
     before = _settings()
     try:
-        if dedicated:
-            torch.use_deterministic_algorithms(True)
-            torch.backends.cuda.matmul.allow_tf32 = torch.backends.cudnn.allow_tf32 = False
-        if not torch.are_deterministic_algorithms_enabled():
-            raise RuntimeError("the G-PERF backend is validated only with torch.use_deterministic_algorithms(True)")
-        torch.set_num_threads(1)
-        torch.utils.deterministic.fill_uninitialized_memory = False
-        _STATE.update(active=True, reference=before)
+        _enter(dedicated)
+        if dedicated and _precision()[1:3] != (False, False):
+            # TF32 off did not take (the new fp32_precision API keeps cuDNN or matmul TF32): outside the validated
+            # math, so the scope stays inactive and every request takes reference under the process's own settings
+            _apply(before)
+        else:
+            _STATE.update(active=True, reference=before, dedicated=dedicated)
         yield
     finally:
-        _STATE.update(active=False, reference=None)
+        _STATE.update(active=False, reference=None, dedicated=False)
         _apply(before)
 
 
@@ -67,9 +114,8 @@ def reference_settings():
     if not _STATE["active"]:
         yield
         return
-    evaluator = _settings()
     _apply(_STATE["reference"])
     try:
         yield
     finally:
-        _apply(evaluator)
+        _enter(_STATE["dedicated"])  # from the restored entry state: the evaluator's settings exactly as at entry

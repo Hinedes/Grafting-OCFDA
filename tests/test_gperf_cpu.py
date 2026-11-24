@@ -536,22 +536,79 @@ def test_dedicated_evaluator_restores_every_setting_after_normal_and_exceptional
             assert _settings() == before and not process.active() and process._STATE["reference"] is None
 
 
-def test_evaluator_process_tolerates_the_new_tf32_api():
-    """torch 2.11 raises reading the legacy TF32 flags once a process set the new fp32_precision API (a subprocess:
-    that state cannot be undone in this one); the plain scope never read them before and must not fail on them now."""
+_PRECISION_PROBE = """
+import json, sys, torch
+from fine_tuning.gperf import process
+b = torch.backends
+state = sys.argv[1]
+if state == "legacy_on":
+    b.cuda.matmul.allow_tf32 = b.cudnn.allow_tf32 = True
+elif state == "medium":
+    torch.set_float32_matmul_precision("medium")
+elif state == "new_matmul_tf32":
+    b.cuda.matmul.fp32_precision = "tf32"
+elif state == "new_global_tf32":
+    b.fp32_precision = "tf32"
+elif state == "new_cudnn_tf32":
+    b.cudnn.fp32_precision = "tf32"
+def read(get):
+    try:
+        return get()
+    except RuntimeError:
+        return "unreadable"
+def snap():
+    nodes = (b, b.cuda.matmul, b.cudnn, b.cudnn.conv, b.cudnn.rnn, b.mkldnn, b.mkldnn.matmul)
+    return [read(torch.get_float32_matmul_precision), read(lambda: b.cuda.matmul.allow_tf32),
+            read(lambda: b.cudnn.allow_tf32), [getattr(n, "fp32_precision", None) for n in nodes],
+            torch.are_deterministic_algorithms_enabled(), torch.get_num_threads(),
+            torch.utils.deterministic.fill_uninitialized_memory, process.active()]
+out = {"entry": snap()}
+for how in ("normal", "exceptional"):
+    try:
+        with process.evaluator_process(dedicated=True):
+            out["evaluator_" + how] = snap()
+            with process.reference_settings():
+                out["fallback_" + how] = snap()
+            out["after_fallback_" + how] = snap()
+            if how == "exceptional":
+                raise KeyError(how)
+    except KeyError:
+        pass
+    out["exit_" + how] = snap()
+print(json.dumps(out))
+"""
+
+
+@pytest.mark.parametrize("state", ("defaults", "legacy_on", "medium", "new_matmul_tf32", "new_global_tf32",
+                                   "new_cudnn_tf32"))
+def test_dedicated_evaluator_restores_the_whole_precision_state(state):
+    """1ecb4c1 review: the dedicated scope's legacy TF32 writes change the new fp32_precision API state (tf32 -> ieee
+    even where torch refuses to read the legacy flag, "none" -> "ieee" from the defaults, "medium" left unreadable),
+    and the legacy-flag restore could not undo that. Where the qualified legacy writes cannot turn TF32 off (the new API
+    holds cuDNN TF32), the scope stays inactive: every request takes reference under unchanged settings. A subprocess
+    per state: that API state cannot be reset here."""
+    import json
     import subprocess
     import sys
 
-    code = ("import torch\n"
-            "torch.backends.cuda.matmul.fp32_precision = 'tf32'\n"
-            "torch.use_deterministic_algorithms(True)\n"
-            "from fine_tuning.gperf import process\n"
-            "with process.evaluator_process():\n"
-            "    with process.reference_settings():\n"
-            "        pass\n"
-            "print('ok')\n")
-    p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300)
-    assert p.returncode == 0 and p.stdout.strip() == "ok", p.stderr[-800:]
+    if state.startswith("new_") and not hasattr(torch.backends.cuda.matmul, "fp32_precision"):
+        pytest.skip("torch without the fp32_precision API")
+    p = subprocess.run([sys.executable, "-c", _PRECISION_PROBE, state], capture_output=True, text=True, timeout=300)
+    assert p.returncode == 0, p.stderr[-800:]
+    r = json.loads(p.stdout)
+    entry = r["entry"]
+    if state == "medium":
+        assert entry[0] == "medium"
+    unsupported = state in ("new_global_tf32", "new_cudnn_tf32")
+    for how in ("normal", "exceptional"):
+        ev = r["evaluator_" + how]
+        if unsupported:
+            assert ev == entry and not ev[7]  # nothing applied, inactive
+        else:  # the validated math, active
+            assert ev[1:3] == [False, False] and ev[4:] == [True, 1, False, True]
+        assert r["fallback_" + how][:7] == entry[:7]  # a rejected request: exactly the settings before the scope
+        assert r["after_fallback_" + how] == ev  # then the evaluator's again
+        assert r["exit_" + how] == entry
 
 
 def test_rejected_request_runs_under_reference_settings_and_accepted_one_under_the_evaluators():
