@@ -37,8 +37,8 @@ def parse_args() -> argparse.Namespace:
         "supported environment and the unmodified reference path otherwise (unbatched runs, sealed B1 checkpoints, "
         "CUBLAS_WORKSPACE_CONFIG unset, no CUDA/Triton, changed HF sources); G-PERF itself takes the reference path "
         "for any request outside its envelope. 'reference' is the unmodified comparison oracle and opt-out; 'gperf' "
-        "forces the backend. With G-PERF this process enables deterministic algorithms, 1 CPU intra-op thread and "
-        "fill_uninitialized_memory=False for its duration.",
+        "forces the backend for batched generation. With G-PERF this process enables deterministic algorithms, 1 CPU "
+        "intra-op thread and fill_uninitialized_memory=False for its duration.",
     )
     parser.add_argument("--verbose", action="store_true")
     parser.add_argument(
@@ -79,7 +79,7 @@ def main() -> None:
     requested = args.decode_backend
     args.decode_backend, auto_reason = resolve_decode_backend(requested, metadata, args.generation_batch_size)
     if auto_reason:
-        print(f"decode backend: auto -> reference ({auto_reason})")
+        print(f"decode backend: {requested} -> reference ({auto_reason})")
     if args.decode_backend == "gperf":
         from .gperf.process import evaluator_process
 
@@ -106,7 +106,11 @@ def main() -> None:
 
 def resolve_decode_backend(requested: str, metadata: dict, generation_batch_size: int):
     """(backend, reason): 'auto' becomes 'gperf' only where the backend can apply at all; otherwise 'reference'
-    and the reason. Explicit choices are returned unchanged."""
+    and the reason. Unbatched generation never reaches the backend (eval_model calls the reference path), so an
+    explicit 'gperf' resolves to reference too, before any evaluator scope opens; other explicit choices are returned
+    unchanged."""
+    if requested == "gperf" and generation_batch_size <= 1:
+        return "reference", "unbatched"
     if requested != "auto":
         return requested, None
     if metadata.get("protocol") == B1_PROTOCOL:

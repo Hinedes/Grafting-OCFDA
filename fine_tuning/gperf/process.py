@@ -33,7 +33,7 @@ def _nodes():
         for part in filter(None, path.split(".")):
             node = getattr(node, part, None)
         if hasattr(node, "fp32_precision"):
-            found.append(node)
+            found.append((path, node))
     return found
 
 
@@ -48,7 +48,7 @@ def _precision():
     """The whole fp32 precision state, as readable: matmul precision ("medium" included), the legacy TF32 flags (None
     when torch refuses to read them) and every fp32_precision node."""
     return (_read(torch.get_float32_matmul_precision), _read(lambda: torch.backends.cudnn.allow_tf32),
-            _read(lambda: torch.backends.cuda.matmul.allow_tf32), tuple(n.fp32_precision for n in _nodes()))
+            _read(lambda: torch.backends.cuda.matmul.allow_tf32), tuple((p, n.fp32_precision) for p, n in _nodes()))
 
 
 def _restore_precision(state):
@@ -62,9 +62,23 @@ def _restore_precision(state):
         torch.set_float32_matmul_precision(matmul)
     if cudnn is not None:
         torch.backends.cudnn.allow_tf32 = cudnn
-    for node, value in zip(_nodes(), values):
+    for (_, node), (_, value) in zip(_nodes(), values):
         if node.fp32_precision != value:
             node.fp32_precision = value
+
+
+def _admitted(precision):
+    """Read-only admission, before any evaluator write: only the precision states the legacy TF32 flags alone produce
+    from torch's defaults (the qualified CLI's), whose restore is exact and whose math state the capture contract can
+    read. Anything else (set_float32_matmul_precision, any fp32_precision node set through the new API) is outside the
+    supported envelope: the scope then stays inactive, writes nothing, and every request takes reference."""
+    matmul, cudnn, matmul_tf32, nodes = precision
+    if matmul not in ("highest", "high") or cudnn is None or matmul_tf32 is None or (matmul == "high") != matmul_tf32:
+        return False
+    nodes = dict(nodes)  # empty on torch without the fp32_precision API
+    expect = {"cuda.matmul": ("tf32",) if matmul_tf32 else ("none", "ieee"),
+              "cudnn.conv": ("tf32",) if cudnn else ("none",), "cudnn.rnn": ("tf32",) if cudnn else ("none",)}
+    return all(value in expect.get(path, ("none",)) for path, value in nodes.items())
 
 
 def _settings():
@@ -95,14 +109,12 @@ def evaluator_process(dedicated=False):
     if _STATE["active"]:
         raise RuntimeError("evaluator_process is not reentrant")
     before = _settings()
+    if not _admitted(before[4]):  # nothing is written: inactive, every request takes reference
+        yield
+        return
     try:
         _enter(dedicated)
-        if dedicated and _precision()[1:3] != (False, False):
-            # TF32 off did not take (the new fp32_precision API keeps cuDNN or matmul TF32): outside the validated
-            # math, so the scope stays inactive and every request takes reference under the process's own settings
-            _apply(before)
-        else:
-            _STATE.update(active=True, reference=before, dedicated=dedicated)
+        _STATE.update(active=True, reference=before, dedicated=dedicated)
         yield
     finally:
         _STATE.update(active=False, reference=None, dedicated=False)

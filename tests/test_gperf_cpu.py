@@ -543,6 +543,14 @@ b = torch.backends
 state = sys.argv[1]
 if state == "legacy_on":
     b.cuda.matmul.allow_tf32 = b.cudnn.allow_tf32 = True
+elif state == "legacy_off":
+    b.cuda.matmul.allow_tf32 = b.cudnn.allow_tf32 = False
+elif state == "conv_rnn_ieee":
+    b.cudnn.conv.fp32_precision = b.cudnn.rnn.fp32_precision = "ieee"
+elif state == "mkldnn_matmul_bf16":
+    b.mkldnn.matmul.fp32_precision = "bf16"
+elif state == "mkldnn_conv_bf16":  # every legacy getter still readable: only the node clause rejects it
+    b.mkldnn.conv.fp32_precision = "bf16"
 elif state == "medium":
     torch.set_float32_matmul_precision("medium")
 elif state == "new_matmul_tf32":
@@ -557,7 +565,7 @@ def read(get):
     except RuntimeError:
         return "unreadable"
 def snap():
-    nodes = (b, b.cuda.matmul, b.cudnn, b.cudnn.conv, b.cudnn.rnn, b.mkldnn, b.mkldnn.matmul)
+    nodes = (b, b.cuda.matmul, b.cudnn, b.cudnn.conv, b.cudnn.rnn, b.mkldnn, b.mkldnn.matmul, b.mkldnn.conv)
     return [read(torch.get_float32_matmul_precision), read(lambda: b.cuda.matmul.allow_tf32),
             read(lambda: b.cudnn.allow_tf32), [getattr(n, "fp32_precision", None) for n in nodes],
             torch.are_deterministic_algorithms_enabled(), torch.get_num_threads(),
@@ -567,6 +575,9 @@ for how in ("normal", "exceptional"):
     try:
         with process.evaluator_process(dedicated=True):
             out["evaluator_" + how] = snap()
+            if process.active():  # the capture contract must be able to read the math state it pins
+                from fine_tuning.gperf import state as graph_state
+                out["math_mode_" + how] = repr(graph_state.math_mode())
             with process.reference_settings():
                 out["fallback_" + how] = snap()
             out["after_fallback_" + how] = snap()
@@ -579,19 +590,24 @@ print(json.dumps(out))
 """
 
 
-@pytest.mark.parametrize("state", ("defaults", "legacy_on", "medium", "new_matmul_tf32", "new_global_tf32",
-                                   "new_cudnn_tf32"))
+ADMITTED = ("defaults", "legacy_on", "legacy_off")  # the precision states the legacy TF32 flags alone produce
+
+
+@pytest.mark.parametrize("state", ADMITTED + ("medium", "new_matmul_tf32", "new_global_tf32", "new_cudnn_tf32",
+                                              "conv_rnn_ieee", "mkldnn_matmul_bf16", "mkldnn_conv_bf16"))
 def test_dedicated_evaluator_restores_the_whole_precision_state(state):
     """1ecb4c1 review: the dedicated scope's legacy TF32 writes change the new fp32_precision API state (tf32 -> ieee
     even where torch refuses to read the legacy flag, "none" -> "ieee" from the defaults, "medium" left unreadable),
     and the legacy-flag restore could not undo that. Where the qualified legacy writes cannot turn TF32 off (the new API
-    holds cuDNN TF32), the scope stays inactive: every request takes reference under unchanged settings. A subprocess
-    per state: that API state cannot be reset here."""
+    holds cuDNN TF32), the scope stays inactive: every request takes reference under unchanged settings.
+    d8939cc closure review: the admission is now a read-only predicate before any write, admitting only the states the
+    legacy flags produce (cuDNN conv/RNN ieee changed getter readability; mkldnn matmul bf16 activated a scope whose
+    math state the capture contract could not read). A subprocess per state: that API state cannot be reset here."""
     import json
     import subprocess
     import sys
 
-    if state.startswith("new_") and not hasattr(torch.backends.cuda.matmul, "fp32_precision"):
+    if state not in ADMITTED + ("medium",) and not hasattr(torch.backends.cuda.matmul, "fp32_precision"):
         pytest.skip("torch without the fp32_precision API")
     p = subprocess.run([sys.executable, "-c", _PRECISION_PROBE, state], capture_output=True, text=True, timeout=300)
     assert p.returncode == 0, p.stderr[-800:]
@@ -599,13 +615,13 @@ def test_dedicated_evaluator_restores_the_whole_precision_state(state):
     entry = r["entry"]
     if state == "medium":
         assert entry[0] == "medium"
-    unsupported = state in ("new_global_tf32", "new_cudnn_tf32")
+    unsupported = state not in ADMITTED
     for how in ("normal", "exceptional"):
         ev = r["evaluator_" + how]
         if unsupported:
             assert ev == entry and not ev[7]  # nothing applied, inactive
-        else:  # the validated math, active
-            assert ev[1:3] == [False, False] and ev[4:] == [True, 1, False, True]
+        else:  # the validated math, active, and readable by the capture contract
+            assert ev[1:3] == [False, False] and ev[4:] == [True, 1, False, True] and "math_mode_" + how in r
         assert r["fallback_" + how][:7] == entry[:7]  # a rejected request: exactly the settings before the scope
         assert r["after_fallback_" + how] == ev  # then the evaluator's again
         assert r["exit_" + how] == entry
@@ -637,6 +653,26 @@ def test_rejected_request_runs_under_reference_settings_and_accepted_one_under_t
                 decoder_for(m).generate(ids, None, 4, 8, lambda *a: (_ for _ in ()).throw(KeyError("boom")))
             assert _settings() == evaluator
         assert seen == [reference, evaluator] and _settings() == reference
+
+
+def test_explicit_gperf_unbatched_never_opens_the_evaluator(monkeypatch, tmp_path):
+    """d8939cc closure review: --decode_backend gperf with generation_batch_size=1 entered the dedicated evaluator scope
+    although unbatched generation always runs the reference path."""
+    from types import SimpleNamespace
+
+    from fine_tuning import evaluate_checkpoint as ec
+
+    inside = []
+    monkeypatch.setattr(ec, "load_checkpoint", lambda *a, **k: (torch.nn.Linear(1, 1), None, {}))
+    monkeypatch.setattr(ec, "_evaluate_all", lambda args, *a: (inside.append((args.decode_backend, process.active(),
+                                                                                 _settings())), a[-1].update(x=1.0)))
+    args = SimpleNamespace(checkpoint=str(tmp_path), output_dir=str(tmp_path), base_model="", dtype="auto",
+                           merge_rosa=True, dataset_dir="", resume_progress=False, no_resume_progress=True,
+                           decode_backend="gperf", generation_batch_size=1)
+    monkeypatch.setattr(ec, "parse_args", lambda: args)
+    before = _settings()
+    ec.main()
+    assert inside == [("reference", False, before)] and _settings() == before
 
 
 def test_checkpoint_cli_restores_process_settings_after_normal_and_exceptional_exit(monkeypatch, tmp_path):

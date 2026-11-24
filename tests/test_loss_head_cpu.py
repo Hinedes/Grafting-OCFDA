@@ -280,7 +280,10 @@ def test_resolve_decode_backend(monkeypatch):
     from fine_tuning.gperf import compat
 
     assert resolve_decode_backend("reference", {}, 16) == ("reference", None)
-    assert resolve_decode_backend("gperf", {"protocol": B1_PROTOCOL}, 1) == ("gperf", None)
+    # owner-authorized acceptance amendment: unbatched generation never executes G-PERF, so an explicit gperf request
+    # resolves to reference before any evaluator scope opens; batched explicit choices are still returned unchanged
+    assert resolve_decode_backend("gperf", {"protocol": B1_PROTOCOL}, 1) == ("reference", "unbatched")
+    assert resolve_decode_backend("gperf", {"protocol": B1_PROTOCOL}, 16) == ("gperf", None)
     assert resolve_decode_backend("auto", {"protocol": B1_PROTOCOL}, 16) == ("reference", "sealed_b1_protocol")
     assert resolve_decode_backend("auto", {}, 1) == ("reference", "unbatched")
     monkeypatch.delenv("CUBLAS_WORKSPACE_CONFIG", raising=False)
