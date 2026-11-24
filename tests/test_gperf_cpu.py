@@ -3,7 +3,7 @@
 Ported from the G-PERF CPU gates. Mutation tests reproduce known defects and require the contract test to fail.
 """
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from unittest.mock import patch
 
 import pytest
@@ -372,6 +372,301 @@ def test_request_rejects_layers_the_capture_contract_refuses(monkeypatch):
         assert compat.request_reason(m, inputs, 4, 8) == "inputs"
     finally:
         torch.use_deterministic_algorithms(prev)
+
+
+def _capturable():
+    """Tiny BF16 Llama whose layers the capture contract accepts (attached OCFDA MLP projections), eval mode."""
+    from fine_tuning.gperf import state
+    from fine_tuning.ocfda import OCFDALinear
+
+    m = _tiny().to(torch.bfloat16)
+    for layer in m.model.layers:
+        for name in state.PROJECTIONS:
+            setattr(layer.mlp, name, OCFDALinear(getattr(layer.mlp, name), name, support=[1, 5, 7]))
+    return m.eval()
+
+
+@contextmanager
+def _request_envelope(monkeypatch):
+    monkeypatch.setattr(process, "active", lambda: True)
+    monkeypatch.setattr(compat, "LLAMA", {})  # the tiny shape stands in for the pinned 1B config
+    monkeypatch.setattr(torch.utils.deterministic, "fill_uninitialized_memory", False)
+    prev = torch.are_deterministic_algorithms_enabled()
+    torch.use_deterministic_algorithms(True)
+    try:
+        yield {"input_ids": torch.zeros(1, 4, dtype=torch.long), "attention_mask": torch.ones(1, 4, dtype=torch.long)}
+    finally:
+        torch.use_deterministic_algorithms(prev)
+
+
+@HF_4483
+def test_decoder_layer_itself_is_part_of_the_capture_contract(monkeypatch):
+    """main 158bc43 review: the contract covered the layer's children only. The graph path replaces the layer's own
+    forward, so an instance or class-level override of it (functools.wraps included) was silently bypassed, a forward
+    hook on it also ran during the capture's extra generation, and post-import class-level patches of a captured
+    child's forward or of the RoPE functions SEG1 runs were replayed stale from the graphs."""
+    import functools
+    from types import MethodType
+
+    from transformers.models.llama import modeling_llama as ml
+
+    m = _capturable()
+    layer = m.model.layers[1]
+    base = sd.fingerprint(layer)
+    assert base is not None and all(sd.fingerprint(x) is not None for x in m.model.layers)
+    with sd.SegmentedDecode(m).scope():  # the backend's own scoped replacements are not overrides
+        assert "forward" in vars(layer) and sd.fingerprint(layer) == base
+    with graft_colwrite.scope():
+        assert sd.fingerprint(layer) is not None
+
+    def rejected(install, undo):
+        install()
+        try:
+            return sd.fingerprint(layer) is None
+        finally:
+            undo()
+            assert sd.fingerprint(layer) == base
+
+    orig = ml.LlamaDecoderLayer.forward
+    wrapper = functools.wraps(orig)(lambda self, *a, **k: orig(self, *a, **k))
+    cases = {
+        "layer instance forward": (lambda: setattr(layer, "forward", MethodType(orig, layer)),
+                                   lambda: delattr(layer, "forward")),
+        "layer class forward (functools.wraps)": (lambda: monkeypatch.setattr(ml.LlamaDecoderLayer, "forward", wrapper),
+                                                  monkeypatch.undo),
+        "child class forward": (lambda: monkeypatch.setattr(ml.LlamaRMSNorm, "forward", lambda self, h: h),
+                                monkeypatch.undo),
+        "apply_rotary_pos_emb": (lambda: monkeypatch.setattr(ml, "apply_rotary_pos_emb", lambda *a: a[:2]),
+                                 monkeypatch.undo),
+        "rotate_half": (lambda: monkeypatch.setattr(ml, "rotate_half", lambda x: x), monkeypatch.undo),
+    }
+    handles = []
+    for reg in ("register_forward_hook", "register_forward_pre_hook"):
+        cases["layer " + reg] = (lambda reg=reg: handles.append(getattr(layer, reg)(lambda *a: None)),
+                                 lambda: handles.pop().remove())
+    q = layer.self_attn.q_proj
+    sub = type("LinearSub", (torch.nn.Linear,), {})  # same forward, a type the contract does not know
+    cases["child of another type"] = (lambda: setattr(q, "__class__", sub), lambda: setattr(q, "__class__", torch.nn.Linear))
+    refused = {name: rejected(*c) for name, c in cases.items()}
+    assert refused == {name: True for name in cases}
+    with _request_envelope(monkeypatch) as inputs:
+        assert compat.request_reason(m, inputs, 4, 8) == "inputs"  # control: CPU inputs refused later
+        layer.forward = MethodType(orig, layer)
+        assert compat.request_reason(m, inputs, 4, 8) == "layer_state"
+        del layer.forward
+        h = layer.register_forward_hook(lambda *a: None)
+        assert compat.request_reason(m, inputs, 4, 8) == "layer_state"
+        h.remove()
+
+
+@HF_4483
+def test_request_rejects_hooks_and_forward_overrides_anywhere_in_the_model(monkeypatch):
+    """A capture runs one extra short generation, so a hook or forward override on any module would run once more
+    than in reference; the model's own forward must be its class forward (a wrapper would run around G-PERF)."""
+    from types import MethodType
+
+    m = _capturable()
+    with _request_envelope(monkeypatch) as inputs:
+        assert compat.request_reason(m, inputs, 4, 8) == "inputs"
+        for mod in (m, m.model, m.model.embed_tokens, m.model.norm, m.lm_head):
+            for reg in ("register_forward_hook", "register_forward_pre_hook"):
+                h = getattr(mod, reg)(lambda *a: None)
+                assert compat.request_reason(m, inputs, 4, 8) == "module_hooks"
+                h.remove()
+        m.lm_head.forward = MethodType(torch.nn.Linear.forward, m.lm_head)
+        assert compat.request_reason(m, inputs, 4, 8) == "module_forward"
+        del m.lm_head.forward
+        m.forward = MethodType(lambda self, *a, **k: type(self).forward(self, *a, **k), m)
+        assert compat.request_reason(m, inputs, 4, 8) == "model_forward"
+        m.forward = MethodType(type(m).forward, m)  # what evaluation_view exposes
+        assert compat.request_reason(m, inputs, 4, 8) == "inputs"
+
+
+@HF_4483
+def test_source_fingerprints_do_not_read_through_wrappers(monkeypatch):
+    """inspect.getsource unwraps functools.wraps, so a wrapped class-level patch hashed as the stock function."""
+    import functools
+
+    from transformers.models.llama.modeling_llama import LlamaDecoderLayer, LlamaRotaryEmbedding
+
+    from fine_tuning.gperf import prep_hoist
+
+    assert hasattr(LlamaRotaryEmbedding.forward, "__wrapped__")  # HF's own @torch.no_grad(): still validated
+    assert compat.fingerprint_mismatches() == () and prep_hoist.mismatches() == ()
+    orig = LlamaDecoderLayer.forward
+    monkeypatch.setattr(LlamaDecoderLayer, "forward", functools.wraps(orig)(lambda *a, **k: orig(*a, **k)))
+    assert compat.fingerprint_mismatches() == ("LlamaDecoderLayer.forward",)
+    rot = LlamaRotaryEmbedding.forward
+    monkeypatch.setattr(LlamaRotaryEmbedding, "forward", functools.wraps(rot)(lambda *a, **k: rot(*a, **k)))
+    assert prep_hoist.mismatches() == ("LlamaRotaryEmbedding.forward",)
+
+
+def _settings():  # deterministic, warn_only, matmul TF32, cuDNN TF32, threads, fill_uninitialized_memory
+    return (torch.are_deterministic_algorithms_enabled(), torch.is_deterministic_algorithms_warn_only_enabled(),
+            torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32, torch.get_num_threads(),
+            torch.utils.deterministic.fill_uninitialized_memory)
+
+
+@contextmanager
+def _settings_restored():
+    before = _settings()
+    try:
+        yield before
+    finally:
+        torch.use_deterministic_algorithms(before[0], warn_only=before[1])
+        torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32 = before[2], before[3]
+        torch.set_num_threads(before[4])
+        torch.utils.deterministic.fill_uninitialized_memory = before[5]
+
+
+def test_dedicated_evaluator_restores_every_setting_after_normal_and_exceptional_exit():
+    """main 158bc43 review: evaluate_checkpoint turned deterministic algorithms on and TF32 off for the rest of the
+    process. evaluator_process(dedicated=True) owns them now, with the approved evaluator settings."""
+    with _settings_restored():
+        torch.use_deterministic_algorithms(False)
+        torch.backends.cuda.matmul.allow_tf32 = torch.backends.cudnn.allow_tf32 = True
+        torch.utils.deterministic.fill_uninitialized_memory = True
+        before = _settings()
+        for fail in (False, True):
+            with pytest.raises(KeyError) if fail else nullcontext():
+                with process.evaluator_process(dedicated=True):
+                    assert _settings() == (True, False, False, False, 1, False) and process.active()
+                    if fail:
+                        raise KeyError("boom")
+            assert _settings() == before and not process.active() and process._STATE["reference"] is None
+
+
+_PRECISION_PROBE = """
+import json, sys, torch
+from fine_tuning.gperf import process
+b = torch.backends
+state = sys.argv[1]
+if state == "legacy_on":
+    b.cuda.matmul.allow_tf32 = b.cudnn.allow_tf32 = True
+elif state == "medium":
+    torch.set_float32_matmul_precision("medium")
+elif state == "new_matmul_tf32":
+    b.cuda.matmul.fp32_precision = "tf32"
+elif state == "new_global_tf32":
+    b.fp32_precision = "tf32"
+elif state == "new_cudnn_tf32":
+    b.cudnn.fp32_precision = "tf32"
+def read(get):
+    try:
+        return get()
+    except RuntimeError:
+        return "unreadable"
+def snap():
+    nodes = (b, b.cuda.matmul, b.cudnn, b.cudnn.conv, b.cudnn.rnn, b.mkldnn, b.mkldnn.matmul)
+    return [read(torch.get_float32_matmul_precision), read(lambda: b.cuda.matmul.allow_tf32),
+            read(lambda: b.cudnn.allow_tf32), [getattr(n, "fp32_precision", None) for n in nodes],
+            torch.are_deterministic_algorithms_enabled(), torch.get_num_threads(),
+            torch.utils.deterministic.fill_uninitialized_memory, process.active()]
+out = {"entry": snap()}
+for how in ("normal", "exceptional"):
+    try:
+        with process.evaluator_process(dedicated=True):
+            out["evaluator_" + how] = snap()
+            with process.reference_settings():
+                out["fallback_" + how] = snap()
+            out["after_fallback_" + how] = snap()
+            if how == "exceptional":
+                raise KeyError(how)
+    except KeyError:
+        pass
+    out["exit_" + how] = snap()
+print(json.dumps(out))
+"""
+
+
+@pytest.mark.parametrize("state", ("defaults", "legacy_on", "medium", "new_matmul_tf32", "new_global_tf32",
+                                   "new_cudnn_tf32"))
+def test_dedicated_evaluator_restores_the_whole_precision_state(state):
+    """1ecb4c1 review: the dedicated scope's legacy TF32 writes change the new fp32_precision API state (tf32 -> ieee
+    even where torch refuses to read the legacy flag, "none" -> "ieee" from the defaults, "medium" left unreadable),
+    and the legacy-flag restore could not undo that. Where the qualified legacy writes cannot turn TF32 off (the new API
+    holds cuDNN TF32), the scope stays inactive: every request takes reference under unchanged settings. A subprocess
+    per state: that API state cannot be reset here."""
+    import json
+    import subprocess
+    import sys
+
+    if state.startswith("new_") and not hasattr(torch.backends.cuda.matmul, "fp32_precision"):
+        pytest.skip("torch without the fp32_precision API")
+    p = subprocess.run([sys.executable, "-c", _PRECISION_PROBE, state], capture_output=True, text=True, timeout=300)
+    assert p.returncode == 0, p.stderr[-800:]
+    r = json.loads(p.stdout)
+    entry = r["entry"]
+    if state == "medium":
+        assert entry[0] == "medium"
+    unsupported = state in ("new_global_tf32", "new_cudnn_tf32")
+    for how in ("normal", "exceptional"):
+        ev = r["evaluator_" + how]
+        if unsupported:
+            assert ev == entry and not ev[7]  # nothing applied, inactive
+        else:  # the validated math, active
+            assert ev[1:3] == [False, False] and ev[4:] == [True, 1, False, True]
+        assert r["fallback_" + how][:7] == entry[:7]  # a rejected request: exactly the settings before the scope
+        assert r["after_fallback_" + how] == ev  # then the evaluator's again
+        assert r["exit_" + how] == entry
+
+
+def test_rejected_request_runs_under_reference_settings_and_accepted_one_under_the_evaluators():
+    from fine_tuning.gperf.backend import GPerfDecoder, decoder_for
+
+    seen = []
+
+    def run(model, inputs, tok, beams, new):
+        seen.append(_settings())
+        return "out"
+
+    with _settings_restored():
+        torch.use_deterministic_algorithms(False)
+        torch.backends.cudnn.allow_tf32 = True
+        reference = _settings()
+        m = torch.nn.Linear(1, 1)
+        ids = {"input_ids": torch.zeros(1, 2, dtype=torch.long)}
+        with process.evaluator_process(dedicated=True):
+            evaluator = _settings()
+            assert decoder_for(m).generate(ids, None, 4, 8, run) == "out"  # rejected on CPU
+            assert m._gperf_decoder.last_run["path"] == "reference" and _settings() == evaluator
+            with patch.object(GPerfDecoder, "unsupported_reason", return_value=None), \
+                    patch.object(GPerfDecoder, "_generate", lambda self, i, t, b, n, rg, sh: rg(self.model, i, t, b, n)):
+                assert decoder_for(m).generate(ids, None, 4, 8, run) == "out"
+            with pytest.raises(KeyError):
+                decoder_for(m).generate(ids, None, 4, 8, lambda *a: (_ for _ in ()).throw(KeyError("boom")))
+            assert _settings() == evaluator
+        assert seen == [reference, evaluator] and _settings() == reference
+
+
+def test_checkpoint_cli_restores_process_settings_after_normal_and_exceptional_exit(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from fine_tuning import evaluate_checkpoint as ec
+
+    inside = []
+
+    def evaluate_all(args, model, tok, out, ds, resume, scores):
+        inside.append(_settings())
+        if args.fail:
+            raise KeyError("boom")
+        scores["x"] = 1.0
+
+    monkeypatch.setattr(ec, "load_checkpoint", lambda *a, **k: (torch.nn.Linear(1, 1), None, {}))
+    monkeypatch.setattr(ec, "_evaluate_all", evaluate_all)
+    with _settings_restored():
+        torch.use_deterministic_algorithms(False)
+        torch.backends.cudnn.allow_tf32 = True
+        before = _settings()
+        for fail in (False, True):
+            args = SimpleNamespace(checkpoint=str(tmp_path), output_dir=str(tmp_path / str(fail)), base_model="",
+                                   dtype="auto", merge_rosa=True, dataset_dir="", resume_progress=False,
+                                   no_resume_progress=True, decode_backend="gperf", generation_batch_size=8, fail=fail)
+            monkeypatch.setattr(ec, "parse_args", lambda args=args: args)
+            with pytest.raises(KeyError) if fail else nullcontext():
+                ec.main()
+            assert _settings() == before
+        assert inside == [(True, False, False, False, 1, False)] * 2
 
 
 def test_fingerprint_table_names_resolve():

@@ -18,10 +18,13 @@ Contract (graph path; anything else runs the original layer forward and counts t
 - past_key_value is a DynamicCache whose slot for this layer already holds a tensor, so update()
   concatenates into a new tensor and no static graph buffer can enter the cache;
 - the layer fingerprint equals the capture fingerprint: module identity and type, training flags,
-  no hooks and no instance-level forward override on any captured submodule, storage identity of
-  every parameter and buffer, the OCFDA MLP state of graph_mlp.graph_state, attention fields the
-  segments read, and the deterministic-math settings. In-place writes to the same storage are
-  visible on replay, as in C.
+  no forward hooks and no instance-level forward override on the decoder layer itself (whose forward
+  the graph path replaces; a hook would also run during the capture's extra generation) or on any
+  captured submodule, the stock class forward of the layer and of every captured submodule (the code
+  the graph path stands in for or bakes into its graphs) and of the RoPE functions SEG1 runs,
+  compared with the functions taken at import, storage identity of every parameter and buffer, the
+  OCFDA MLP state of graph_mlp.graph_state, attention fields the segments read, and the
+  deterministic-math settings. In-place writes to the same storage are visible on replay, as in C.
 - SEG1 outputs are static storage consumed inside the same layer call. The returned layer output is
   a clone when own_outputs=True (the default): callers own it, as with C.
 """
@@ -34,9 +37,11 @@ from unittest.mock import patch
 import torch
 from transformers.cache_utils import DynamicCache
 from transformers.models.llama import modeling_llama
-from transformers.models.llama.modeling_llama import LlamaDecoderLayer, LlamaMLP, apply_rotary_pos_emb
+from transformers.models.llama.modeling_llama import LlamaAttention, LlamaDecoderLayer, LlamaMLP, LlamaRMSNorm
 
-from . import graph_pool
+from fine_tuning.ocfda import OCFDALinear
+
+from . import graft_colwrite, graph_pool
 from . import state as graph_mlp
 from .compat import global_hooks as _global_hooks
 
@@ -44,6 +49,14 @@ from .compat import global_hooks as _global_hooks
 CAPTURED = ("input_layernorm", "self_attn", "self_attn.q_proj", "self_attn.k_proj", "self_attn.v_proj",
             "self_attn.o_proj", "post_attention_layernorm", "mlp", "mlp.gate_proj", "mlp.up_proj",
             "mlp.down_proj", "mlp.act_fn")
+# The functions themselves, taken at import (a later class-level patch rebinds the class attribute): the decoder
+# layer's forward, which the graph path replaces, the class forward of every captured submodule type, run once at
+# capture and then replayed (OCFDALinear: also graft_colwrite.scope's), and the RoPE functions SEG1 runs. Any other
+# type or function takes the eager layer.
+_FORWARD = {cls: (cls.forward,) for cls in (LlamaDecoderLayer, LlamaRMSNorm, LlamaAttention, torch.nn.Linear, LlamaMLP,
+                                            torch.nn.SiLU)}
+_FORWARD[OCFDALinear] = (graft_colwrite.ORIGINAL_FORWARD, graft_colwrite.forward)
+_ROPE = (modeling_llama.apply_rotary_pos_emb, modeling_llama.rotate_half)
 # ---- literal segments of transformers 4.48.3 -------------------------------------------------
 
 def seg1(layer, hidden_states, cos, sin):
@@ -54,7 +67,7 @@ def seg1(layer, hidden_states, cos, sin):
     query_states = attn.q_proj(hidden_states).view(hidden_shape).transpose(1, 2)
     key_states = attn.k_proj(hidden_states).view(hidden_shape).transpose(1, 2)
     value_states = attn.v_proj(hidden_states).view(hidden_shape).transpose(1, 2)
-    query_states, key_states = apply_rotary_pos_emb(query_states, key_states, cos, sin)
+    query_states, key_states = modeling_llama.apply_rotary_pos_emb(query_states, key_states, cos, sin)
     return query_states, key_states, value_states
 
 
@@ -101,9 +114,19 @@ def _resolve(layer, path):
     return m
 
 
+def _stock(m, scope_forward=False):
+    """No forward hooks, no instance forward override (scope_forward: except SegmentedDecode.scope's own routing
+    wrapper), and a known type whose class forward is the one taken at import."""
+    f = m.__dict__.get("forward")
+    return not (m._forward_hooks or m._forward_pre_hooks or type(m).forward not in _FORWARD.get(type(m), ())
+                or (f is not None and not (scope_forward and getattr(f, "_gperf_scope", False))))
+
+
 def fingerprint(layer):
     """Hashable state the captured segments depend on, or None if the layer is not capturable."""
-    if type(layer) is not LlamaDecoderLayer or layer.training or type(layer.mlp) is not LlamaMLP:
+    if (type(layer) is not LlamaDecoderLayer or not _stock(layer, scope_forward=True) or layer.training
+            or type(layer.mlp) is not LlamaMLP
+            or (modeling_llama.apply_rotary_pos_emb, modeling_llama.rotate_half) != _ROPE):
         return None
     mlp_state = graph_mlp.graph_state(layer.mlp)  # OCFDA flags, Graft storage, act_fn, math mode
     if mlp_state is None:
@@ -111,10 +134,9 @@ def fingerprint(layer):
     state = [mlp_state]
     for path in CAPTURED:
         m = _resolve(layer, path)
-        if (m is None or m.training or m._forward_hooks or m._forward_pre_hooks
-                or "forward" in m.__dict__):
+        if m is None or m.training or not _stock(m):
             return None
-        state.append((path, id(m), type(m),
+        state.append((path, id(m), type(m), type(m).forward,
                       tuple((n, graph_mlp.storage(p)) for n, p in m._parameters.items()),
                       tuple((n, graph_mlp.storage(b)) for n, b in m._buffers.items())))
     attn = layer.self_attn
@@ -236,6 +258,7 @@ class SegmentedDecode:
             if self.own_outputs:
                 out = out.clone()
             return (out,)
+        forward._gperf_scope = True  # fingerprint(): the scope's own routing wrapper, not an override
         return forward
 
     def _eligible(self, i, layer, h, cache, output_attentions, position_embeddings):

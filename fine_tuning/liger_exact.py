@@ -39,6 +39,8 @@ from transformers import Trainer
 from transformers.loss.loss_utils import ForCausalLMLoss as _HF_CAUSAL_LM_LOSS
 from transformers.models.llama.modeling_llama import LlamaForCausalLM as _HF_LLAMA
 
+from .gperf.lifecycle import accelerate_wrapper
+
 # The functions themselves, taken at import: a later class-level patch rebinds the class attribute, so comparing
 # against _HF_LLAMA.forward / torch.nn.Linear.forward would follow the patch on both sides.
 _HF_LLAMA_FORWARD = _HF_LLAMA.forward
@@ -168,7 +170,7 @@ def ineligible(model, labels) -> str | None:
     if (model._forward_hooks or model._forward_pre_hooks or model._backward_hooks
             or model._backward_pre_hooks):  # the exact path calls model.model, not model
         return "model_hooks"
-    if "forward" in vars(model) and "_original_forward" not in vars(model):  # Accelerate's wrapper is replicated
+    if "forward" in vars(model) and not accelerate_wrapper(model):  # only Accelerate's own wrapper is replicated
         return "forward_override"
     g = torch.nn.modules.module
     if g._global_forward_hooks or g._global_forward_pre_hooks or g._global_backward_hooks or g._global_backward_pre_hooks:

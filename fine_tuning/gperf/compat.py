@@ -4,10 +4,14 @@ Anything outside the validated envelope returns a reason, and the backend then r
 path instead of an unverified optimization. The envelope is what the G-PERF gates and the 120-prompt cohort
 validation covered: torch 2.11.x (CUDA), transformers 4.48.3, compute capability 12.0, Triton available,
 Llama 16 layers / 32 query heads / 8 KV heads / head_dim 64 with SDPA, BF16, every MLP projection an attached
-OCFDALinear on the deterministic (non-fast) path with a contiguous support, eval mode, beam search with 4 beams over 32 or 64 rows, at most
-256 new tokens, a left-padded 2-D 0/1 mask, padded prompts of at most MAX_PROMPT_TOKENS, inside
-process.evaluator_process(), one G-PERF generation at a time per process. Library functions that blocks copy or depend on are pinned by
-source fingerprint (sha256 of the dedented, right-stripped inspect.getsource text).
+OCFDALinear on the deterministic (non-fast) path with a contiguous support, the model's own forward (inside
+lifecycle.evaluation_view: its class forward, exposed in place of Accelerate's wrapper), no forward hooks or instance
+forward overrides on any module, decoder layers the segmented capture contract accepts, eval mode, beam search with
+4 beams over 32 or 64 rows, at most 256 new tokens, a left-padded 2-D 0/1 mask, padded prompts of at most
+MAX_PROMPT_TOKENS, inside process.evaluator_process(), one G-PERF generation at a time per process. Library functions
+that blocks copy or depend on are pinned by source fingerprint (sha256 of the dedented, right-stripped
+inspect.getsource text; a function wrapped by anything but HF's own @torch.no_grad() mismatches, since getsource
+would read through the wrapper).
 """
 
 import hashlib
@@ -45,7 +49,15 @@ FINGERPRINTS = {
 }
 
 
+_DECORATORS = (torch.no_grad()(lambda: None).__code__,)  # HF's own @torch.no_grad() (LlamaRotaryEmbedding.forward)
+
+
 def source_sha(obj):
+    f = obj
+    while hasattr(f, "__wrapped__"):  # getsource unwraps: a functools.wraps patch would hash as the function it wraps
+        if getattr(f, "__code__", None) not in _DECORATORS:
+            raise TypeError(f"{getattr(obj, '__qualname__', obj)} is wrapped by an unvalidated decorator")
+        f = f.__wrapped__
     return hashlib.sha256(textwrap.dedent(inspect.getsource(obj)).rstrip().encode()).hexdigest()
 
 
@@ -144,6 +156,10 @@ def request_reason(model, inputs, num_beams, max_new_tokens):
         return "autocast"
     if type(model).__name__ != "LlamaForCausalLM" or model.training:
         return "model"
+    fwd = vars(model).get("forward")  # inside lifecycle.evaluation_view: the model's own forward, bound to it
+    if fwd is not None and (getattr(fwd, "__self__", None) is not model
+                            or getattr(fwd, "__func__", None) is not type(model).forward):
+        return "model_forward"  # a wrapper G-PERF would run its blocks under (Accelerate's autocast, or unknown)
     cfg = model.config
     if cfg._attn_implementation != "sdpa" or any(getattr(cfg, k, None) != v for k, v in LLAMA.items()):
         return "model_config"
@@ -159,6 +175,11 @@ def request_reason(model, inputs, num_beams, max_new_tokens):
 
     if any(fingerprint(layer) is None for layer in model.model.layers):
         return "layer_state"
+    for m in model.modules():  # the capture's extra generation would run these once more than reference does
+        if m._forward_hooks or m._forward_pre_hooks:
+            return "module_hooks"
+        if m is not model and "forward" in vars(m):
+            return "module_forward"
     ids = inputs.get("input_ids")
     if ids is None or not ids.is_cuda or inputs.get("attention_mask") is None or "inputs_embeds" in inputs:
         return "inputs"
