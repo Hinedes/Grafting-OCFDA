@@ -21,16 +21,38 @@ class Tiny(nn.Module):
         return self.b(self.a(x)) * self.scale
 
 
-def wrapped(model, log):
-    """Mimic Accelerate's prepare(): keep the original, install an instance-level wrapper."""
-    model._original_forward = model.forward
-    orig = model.forward.__func__
+def wrapped(model, log=None):
+    """Accelerate's prepare() (native AMP), line for line with accelerate's own functions: keep the original, install
+    the instance-level autocast + FP32-output wrapper. log records each call that ran under it."""
+    from accelerate.utils.operations import convert_outputs_to_fp32
 
-    def fwd(self, *a, **k):
-        log.append("wrapper")
-        return orig(self, *a, **k)
-    model.forward = MethodType(fwd, model)
+    model._original_forward = model.forward
+    model.forward = MethodType(torch.autocast("cpu", dtype=torch.bfloat16)(model.forward.__func__), model)
+    model.forward = MethodType(convert_outputs_to_fp32(model.forward.__func__), model)
+    if log is not None:  # on a child: the model's own pre-hooks run before the wrapper enters autocast
+        next(model.children()).register_forward_pre_hook(
+            lambda m, a: log.append("wrapper") if torch.is_autocast_enabled("cpu") else None)
     return model.__dict__["forward"]
+
+
+def unsupported(kind, model):
+    """Instance forwards the optimized paths must not stand in for; returns the installed forward."""
+    if kind == "custom":  # a custom wrapper, no Accelerate
+        model.forward = MethodType(lambda self, *a, **k: type(self).forward(self, *a, **k) * 2, model)
+    elif kind == "over_accelerate":  # a custom wrapper stacked on Accelerate's: _original_forward is still there
+        wrapped(model)
+        inner = model.forward
+        model.forward = MethodType(lambda self, *a, **k: inner(*a, **k) * 2, model)
+    elif kind == "accelerate_over_custom":  # prepare() of a model that already had a custom forward
+        unsupported("custom", model)
+        wrapped(model)
+    elif kind == "double_prepare":
+        wrapped(model)
+        wrapped(model)
+    return model.__dict__["forward"]
+
+
+KINDS = ("custom", "over_accelerate", "accelerate_over_custom", "double_prepare")
 
 
 def test_view_exposes_original_and_restores_the_same_wrapper_object():
@@ -51,7 +73,7 @@ def test_view_exposes_original_and_restores_the_same_wrapper_object():
 
 def test_view_restores_after_exception_and_is_not_reentrant():
     m = Tiny()
-    w = wrapped(m, [])
+    w = wrapped(m)
     m.train()
     with pytest.raises(ValueError):
         with LC.evaluation_view(m):
@@ -72,14 +94,38 @@ def test_unwrapped_model_gets_no_instance_attribute():
     assert "forward" not in m.__dict__
 
 
-def test_unknown_wrapper_is_refused_untouched():
+@pytest.mark.parametrize("kind", KINDS)
+def test_unsupported_wrapper_stays_in_place_without_an_exception(kind):
+    """main 158bc43 review: the view raised for a custom forward under Accelerate's wrapper or a double prepare (an
+    exception in auto mode instead of the reference path), and exposed _original_forward under a custom wrapper
+    stacked on Accelerate's (bypassing it). Only Accelerate's own wrapper chain is replaced now."""
     m = Tiny()
-    f = MethodType(lambda self, x: x, m)
-    m.forward = f
-    with pytest.raises(RuntimeError):
-        with LC.evaluation_view(m):
-            pass
-    assert m.__dict__["forward"] is f
+    f = unsupported(kind, m)
+    assert not LC.accelerate_wrapper(m)
+    m.train()
+    with LC.evaluation_view(m):
+        assert m.__dict__["forward"] is f and not m.training and not torch.is_grad_enabled()
+    assert m.__dict__["forward"] is f and m.training and LC._ACTIVE == {}
+
+
+def test_accelerate_wrapper_recognizes_only_accelerates_own_chain(monkeypatch):
+    m = Tiny()
+    assert not LC.accelerate_wrapper(m)  # no instance forward
+    wrapped(m)
+    assert LC.accelerate_wrapper(m)
+    monkeypatch.setattr(Tiny, "forward", lambda self, x: x)  # the class forward changed after prepare()
+    assert not LC.accelerate_wrapper(m)
+    monkeypatch.undo()
+    assert LC.accelerate_wrapper(m)
+    from accelerate.utils.operations import convert_outputs_to_fp32
+
+    w = m.__dict__["forward"]
+    m.forward = MethodType(convert_outputs_to_fp32(torch.autocast("cpu")(lambda self, x: x)), m)
+    assert not LC.accelerate_wrapper(m)  # Accelerate's layers around another function
+    m.forward = w
+    assert LC.accelerate_wrapper(m)
+    m.__dict__["_original_forward"] = MethodType(Tiny.forward, Tiny())  # another model's forward
+    assert not LC.accelerate_wrapper(m)
 
 
 def test_real_accelerate_wrapper():
@@ -97,7 +143,7 @@ def test_real_accelerate_wrapper():
     m(torch.ones(1, 4))
     h.remove()
     assert seen == [True, False, True]
-    assert m.__dict__["forward"] is w
+    assert m.__dict__["forward"] is w and LC.accelerate_wrapper(m)
 
 
 def test_decoder_for_reuses_on_inplace_and_recaptures_on_storage_replacement():
@@ -156,6 +202,54 @@ def test_generate_batch_rejected_request_runs_like_explicit_reference_accepted_o
                 _generate_batch(m, ids, None, 4, 8, "auto")
             assert m.__dict__["forward"] is w and m.training and torch.is_grad_enabled() and LC._ACTIVE == {}
     assert m.__dict__["forward"] is w and m.training and torch.is_grad_enabled()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_generate_batch_runs_unsupported_wrappers_on_the_reference_path(kind):
+    """auto / gperf requests on a model with an unsupported forward chain: no exception, the reference path, through
+    that forward."""
+    from fine_tuning.evaluate import _generate_batch
+
+    m = Tiny()
+    f = unsupported(kind, m)
+    seen = []
+
+    def run(model, inputs, tok, beams, new):
+        seen.append(model.__dict__["forward"] is f)
+        return "out"
+
+    ids = {"input_ids": torch.zeros(1, 2, dtype=torch.long)}
+    with patch("fine_tuning.evaluate._run_generation", run):
+        for backend in ("auto", "gperf"):
+            assert _generate_batch(m, ids, None, 4, 8, backend) == "out"
+            assert m._gperf_decoder.last_run["path"] == "reference"
+    assert seen == [True, True] and m.__dict__["forward"] is f
+
+
+@pytest.mark.parametrize("kind", (None,) + KINDS)
+def test_request_check_rejects_every_forward_chain_but_accelerates_own(kind, monkeypatch):
+    from transformers import LlamaConfig, LlamaForCausalLM
+
+    from fine_tuning.gperf import compat, process
+
+    cfg = LlamaConfig(vocab_size=64, hidden_size=32, intermediate_size=64, num_hidden_layers=1, num_attention_heads=4,
+                      num_key_value_heads=2, max_position_embeddings=64)
+    m = LlamaForCausalLM(cfg)
+    if kind is None:
+        wrapped(m)  # Accelerate's own chain: the view exposes the class forward
+    else:
+        unsupported(kind, m)
+    monkeypatch.setattr(process, "active", lambda: True)
+    monkeypatch.setattr(torch.utils.deterministic, "fill_uninitialized_memory", False)
+    prev = torch.are_deterministic_algorithms_enabled()
+    torch.use_deterministic_algorithms(True)
+    try:
+        assert compat.request_reason(m, {}, 4, 8) == "model"  # training mode
+        with LC.evaluation_view(m):
+            reason = compat.request_reason(m, {}, 4, 8)
+    finally:
+        torch.use_deterministic_algorithms(prev)
+    assert reason == ("model_config" if kind is None else "model_forward")  # model_config: the tiny shape
 
 
 def test_outside_view_restores_the_view_after_normal_and_exceptional_exit():

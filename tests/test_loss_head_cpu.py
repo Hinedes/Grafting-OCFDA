@@ -376,3 +376,39 @@ def test_post_import_class_level_forward_patches_are_rejected(monkeypatch):
     assert LE.ineligible(m, labels) == "lm_head_forward_override"
     monkeypatch.undo()
     assert LE.ineligible(m, labels) == "not_cuda"
+
+
+@pytest.mark.parametrize("kind", ("over_accelerate", "accelerate_over_custom", "double_prepare"))
+def test_exact_head_stands_in_only_for_accelerates_own_wrapper(kind):
+    """main 158bc43 review: any instance forward next to an _original_forward passed as Accelerate's wrapper, so the
+    exact route (which calls model.model under accelerator.autocast()) bypassed a custom wrapper stacked on
+    Accelerate's, Accelerate's wrapper around a custom forward, or a double prepare. Only the exact chain qualifies."""
+    from types import MethodType
+
+    from accelerate.utils.operations import convert_outputs_to_fp32
+    from transformers import LlamaConfig
+
+    def prepare(model):  # Accelerator.prepare_model's native-AMP lines (accelerate 1.3), with its own functions
+        model._original_forward = model.forward
+        model.forward = MethodType(torch.autocast("cpu", dtype=torch.bfloat16)(model.forward.__func__), model)
+        model.forward = MethodType(convert_outputs_to_fp32(model.forward.__func__), model)
+
+    def custom(model):
+        inner = model.forward
+        model.forward = MethodType(lambda self, *a, **k: inner(*a, **k), model)
+
+    torch.manual_seed(0)
+    cfg = LlamaConfig(vocab_size=32, hidden_size=16, intermediate_size=32, num_hidden_layers=1, num_attention_heads=2,
+                      num_key_value_heads=1, max_position_embeddings=16)
+    m = transformers.LlamaForCausalLM(cfg)
+    m.lm_head.weight.requires_grad_(False)
+    labels = torch.zeros(1, 8, dtype=torch.long)
+    if kind == "accelerate_over_custom":
+        custom(m)
+    prepare(m)
+    if kind == "accelerate_over_custom":
+        assert LE.ineligible(m, labels) == "forward_override"
+        return
+    assert LE.ineligible(m, labels) == "not_cuda"  # control: Accelerate's own chain passes every contract check
+    (custom if kind == "over_accelerate" else prepare)(m)
+    assert "_original_forward" in vars(m) and LE.ineligible(m, labels) == "forward_override"

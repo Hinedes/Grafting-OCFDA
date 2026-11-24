@@ -81,14 +81,9 @@ def main() -> None:
     if auto_reason:
         print(f"decode backend: auto -> reference ({auto_reason})")
     if args.decode_backend == "gperf":
-        import torch
-
         from .gperf.process import evaluator_process
 
-        torch.use_deterministic_algorithms(True)
-        torch.backends.cuda.matmul.allow_tf32 = False
-        torch.backends.cudnn.allow_tf32 = False
-        backend_scope = evaluator_process()
+        backend_scope = evaluator_process(dedicated=True)  # deterministic, TF32 off; all restored on any exit
     else:
         backend_scope = nullcontext()
     with backend_scope:
