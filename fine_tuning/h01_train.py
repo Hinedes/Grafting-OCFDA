@@ -32,13 +32,22 @@ def main() -> None:
     parser.add_argument("--warmup-steps", type=int, default=100)
     parser.add_argument("--max-steps", type=int, default=-1)
     parser.add_argument("--save-model", action="store_true")
+    parser.add_argument("--loss-head", choices=("auto", "eager", "exact_chunked", "liger"), default=None,
+                        help="Training LM-head loss. auto (default): the exact chunked head inside its validated "
+                        "envelope, HF eager elsewhere with a recorded reason (bitwise equal either way; see "
+                        "LIGER_PROMOTION.md). eager: the unmodified HF reference (opt-out). exact_chunked: the exact "
+                        "head with structural guards only (qualifying a new platform). liger: Liger FLCE, "
+                        "numerically different, legacy diagnostic.")
     parser.add_argument("--use-liger-loss", action="store_true",
-                        help="Use Liger FLCE (numerically different; see h01_liger.py).")
-    parser.add_argument("--liger-chunk-mem-const", type=int, default=8)
+                        help="Legacy spelling of --loss-head liger (numerically different; see h01_liger.py).")
+    parser.add_argument("--liger-chunk-mem-const", type=int, default=8,
+                        help="Row-chunk constant of the liger and exact_chunked heads (validated: 8).")
     parser.add_argument("--ocfda-fast-path", action="store_true",
-                        help="Use index_add_ OCFDA path; measured faster only with Liger.")
+                        help="Use index_add_ OCFDA path; measured faster only with a chunked head.")
     args = parser.parse_args()
 
+    if args.use_liger_loss and args.loss_head not in (None, "liger"):
+        parser.error(f"--use-liger-loss conflicts with --loss-head {args.loss_head}")
     payload = read_support(args.support_json)
     train(
         base_model=args.model,
@@ -70,6 +79,7 @@ def main() -> None:
         save_model=args.save_model,
         max_steps=args.max_steps,
         use_liger_loss=args.use_liger_loss,
+        loss_head=args.loss_head or ("liger" if args.use_liger_loss else "auto"),
         liger_chunk_mem_const=args.liger_chunk_mem_const,
         ocfda_fast_path=args.ocfda_fast_path,
     )

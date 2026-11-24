@@ -150,6 +150,14 @@ B1_ALLOWED_TREE_CHANGES = {
     "tests/test_ocfda.py",
     "tests/test_parallel_eval.py",
     "tests/test_run_b1.py",
+    # LIGER + G-PERF promotion (owner-approved provenance amendment, 2026-11-23; LIGER_PROMOTION.md). Exact paths
+    # only; the B1 path itself still trains with the eager loss head and decodes with the reference path.
+    "LIGER_PROMOTION.md",
+    "fine_tuning/gperf/lifecycle.py",
+    "fine_tuning/liger_exact.py",
+    "tests/test_gperf_lifecycle_cpu.py",
+    "tests/test_liger_exact_cpu.py",
+    "tests/test_loss_head_cpu.py",
 }
 
 PHASES = ("smoke_2batch", "sentinel", "pilot", "sanity", "confirmatory")

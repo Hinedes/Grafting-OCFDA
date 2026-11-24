@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from contextlib import nullcontext
 import json
 import os
 import re
@@ -52,17 +53,22 @@ def _run_generation(model, inputs, tokenizer, num_beams: int, max_new_tokens: in
             model.config.use_cache = previous_use_cache
 
 
-DECODE_BACKENDS = ("reference", "gperf")
+DECODE_BACKENDS = ("auto", "reference", "gperf")
 
 
 def _generate_batch(model, inputs, tokenizer, num_beams: int, max_new_tokens: int, decode_backend: str = "reference"):
-    """Batched generation. "reference" is the unmodified path; "gperf" is the opt-in G-PERF backend, which itself
-    falls back to the reference path for any request outside its validated envelope."""
+    """Batched generation. "reference" is the unmodified path (the comparison oracle); "gperf" and "auto" use the
+    G-PERF backend, which itself takes the reference path for any request outside its validated envelope (auto and
+    gperf differ only in how evaluate_checkpoint sets up the process). A model prepared by Accelerate inside a
+    training process is evaluated through lifecycle.evaluation_view: its own forward, restored afterwards."""
     if decode_backend == "reference":
         return _run_generation(model, inputs, tokenizer, num_beams, max_new_tokens)
     from .gperf.backend import decoder_for
+    from .gperf.lifecycle import evaluation_view
 
-    return decoder_for(model).generate(inputs, tokenizer, num_beams, max_new_tokens, _run_generation)
+    scope = evaluation_view(model) if "_original_forward" in vars(model) else nullcontext()
+    with scope:
+        return decoder_for(model).generate(inputs, tokenizer, num_beams, max_new_tokens, _run_generation)
 
 
 def eval_model(

@@ -3,6 +3,9 @@
 
 import json
 import os
+import subprocess
+import warnings
+from collections import Counter
 from hashlib import sha256
 from importlib.metadata import version
 from typing import Iterable, List, Mapping, Optional
@@ -186,6 +189,7 @@ def train(
         use_liger_loss: bool = False,
         liger_chunk_mem_const: int = 8,
         ocfda_fast_path: bool = False,
+        loss_head: str = "eager",
 ):
     if adapter_name not in SUPPORTED_ADAPTERS:
         supported = ", ".join(sorted(SUPPORTED_ADAPTERS))
@@ -200,9 +204,21 @@ def train(
             raise ValueError("B1 OCFDA fixes AdamW with zero weight decay")
         if ocfda_k != 57:
             raise ValueError("B1 OCFDA fixes k=57")
-    if use_liger_loss and compile:
+    if use_liger_loss:
+        if loss_head not in ("eager", "liger"):
+            raise ValueError(f"use_liger_loss=True conflicts with loss_head={loss_head!r}")
+        warnings.warn(
+            "use_liger_loss/--use-liger-loss is the legacy spelling of loss_head='liger': Liger's fused CE, "
+            "numerically different from the eager reference (not exact). The exact chunked head is "
+            "loss_head='exact_chunked' (or 'auto').",
+            stacklevel=2,
+        )
+        loss_head = "liger"
+    if loss_head not in LOSS_HEADS:
+        raise ValueError(f"loss_head must be one of {LOSS_HEADS}, got {loss_head!r}")
+    if loss_head in ("liger", "exact_chunked") and compile:
         raise ValueError(
-            "Liger FLCE with torch.compile has no measured parity; run one or the other"
+            f"loss_head={loss_head!r} with torch.compile has no measured parity; run one or the other"
         )
     if ocfda_fast_path and adapter_name != "ocfda":
         raise ValueError("ocfda_fast_path is only supported for adapter_name='ocfda'")
@@ -557,13 +573,16 @@ def train(
 
     trainer_cls = Trainer
     trainer_kwargs = {}
-    if use_liger_loss:
+    if loss_head == "liger":
         try:
             from .h01_liger import LigerLossTrainer
         except ImportError:
             from h01_liger import LigerLossTrainer
         trainer_cls = LigerLossTrainer
         trainer_kwargs["liger_chunk_mem_const"] = liger_chunk_mem_const
+    elif loss_head in ("auto", "exact_chunked"):
+        trainer_cls = _exact_head().ExactChunkedLossTrainer
+        trainer_kwargs.update(chunk_mem_const=liger_chunk_mem_const, require_validated=loss_head == "auto")
 
     trainer = trainer_cls(
         model=model,
@@ -631,7 +650,16 @@ def train(
     checkpoint = resume_from_checkpoint
     if load_from_checkpoints and checkpoint is None:
         checkpoint = last_checkpoint
+    head_stats0 = Counter(_exact_head().STATS)
+    session_start = _SessionStart()
+    trainer.add_callback(session_start)
     trainer.train(resume_from_checkpoint=checkpoint)
+    session = {"resumed_from_checkpoint": checkpoint, "start_global_step": session_start.global_step,
+               "end_global_step": trainer.state.global_step}
+    loss_head_report = _loss_head_report(loss_head, Counter(_exact_head().STATS) - head_stats0, liger_chunk_mem_const,
+                                         session)
+    model.loss_head_report = loss_head_report
+    print("loss head:", json.dumps(loss_head_report, sort_keys=True))
 
     ocfda_ownership = None
     if adapter_name == "ocfda":
@@ -703,10 +731,12 @@ def train(
             "optimizer_name": optimizer_name,
             "l_intended": bool(l_intended),
             "objective": "L-intended" if l_intended else "historical",
-            "use_liger_loss": bool(use_liger_loss),
-            "liger_chunk_mem_const": int(liger_chunk_mem_const) if use_liger_loss else None,
+            "use_liger_loss": loss_head == "liger",
+            "liger_chunk_mem_const": int(liger_chunk_mem_const) if loss_head == "liger" else None,
             "ocfda_fast_path": bool(ocfda_fast_path),
         }
+        if loss_head != "eager" or protocol != "B1-OCFDA":  # the sealed B1 default path's metadata is unchanged
+            metadata["loss_head"] = loss_head_report
         if adapter_name == "ocfda":
             metadata.update(
                 {
@@ -743,6 +773,70 @@ def train(
             json.dump(ocfda_ownership, ownership_file, indent=2, sort_keys=True)
 
     return model, tokenizer
+
+
+LOSS_HEADS = ("auto", "eager", "exact_chunked", "liger")
+
+
+def _exact_head():
+    try:
+        from . import liger_exact
+    except ImportError:
+        import liger_exact
+    return liger_exact
+
+
+def _source_revision() -> dict:
+    here = os.path.dirname(os.path.abspath(__file__))
+    rev = {"liger_exact_sha256": sha256_file(_exact_head().__file__)}
+    try:
+        rev["git_commit"] = subprocess.check_output(
+            ["git", "rev-parse", "HEAD"], cwd=here, text=True, stderr=subprocess.DEVNULL
+        ).strip()
+        rev["git_dirty"] = bool(subprocess.check_output(
+            ["git", "status", "--porcelain", "--untracked-files=no"], cwd=here, text=True, stderr=subprocess.DEVNULL
+        ).strip())
+    except (OSError, subprocess.CalledProcessError):
+        rev["git_commit"] = None
+    return rev
+
+
+class _SessionStart(transformers.TrainerCallback):
+    """Records the global step this training session starts at (on_train_begin runs after a resumed state loads).
+    Not an ExportableState, so it adds nothing to checkpoints."""
+
+    global_step = None
+
+    def on_train_begin(self, args, state, control, **kwargs):
+        self.global_step = state.global_step
+
+
+def _loss_head_report(requested, stats, chunk_mem_const, session=None) -> dict:
+    """Requested vs actual training loss head for this training session only (one train() call, the global steps
+    in session): actual, training_calls, fallback_reasons, eval_loss_calls_eager and backward count this process's
+    calls. A resumed run's earlier sessions are not included; the counters are deliberately not checkpointed."""
+    report = {"requested": requested, "scope": "training_session", "session": session,
+              "chunk_mem_const": int(chunk_mem_const), "source": _source_revision()}
+    if requested in ("eager", "liger"):
+        report.update(actual=requested, fallback_reasons={},
+                      exactness="non-exact legacy diagnostic (Liger FLCE)" if requested == "liger"
+                      else "reference (HF eager)")
+        return report
+    exact = stats["exact_head"]
+    fallbacks = {k.split(":", 1)[1]: v for k, v in stats.items() if k.startswith("fallback:")}
+    eval_calls = fallbacks.pop("not_training", 0)
+    actual = "exact_chunked" if exact and not fallbacks else "eager" if fallbacks and not exact else (
+        "mixed" if exact else "none")
+    report.update(
+        actual=actual, training_calls={"exact_chunked": exact, "eager": sum(fallbacks.values())},
+        fallback_reasons=fallbacks, eval_loss_calls_eager=eval_calls,
+        backward={"precomputed": stats["backward_precomputed"], "recomputed": stats["backward_recomputed"]},
+        exactness="bitwise HF-eager-equal inside the validated envelope; eager fallback outside it"
+        if requested == "auto" else "structural guards only; validated envelope not enforced (qualification mode)",
+        envelope={" | ".join(map(str, k)): {"max_batch": v[0], "max_seq_len": v[1], "seq_multiple": v[2]}
+                  for k, v in _exact_head().VALIDATED.items()},
+    )
+    return report
 
 
 def generate_prompt(data_point):

@@ -7,8 +7,9 @@ H01 (Llama-3.2-1B, OCFDA k=57, B=16, T=256, 128 Math17K records):
 - 8.77 GiB vs 17.47 GiB peak reserved (49.8% less)
 - 50-step deterministic parity vs eager: max 2.67e-3, mean 1.02e-4 over
   the 48 graft tensors; all 48 exceed 1e-3 at their maximum element.
-- The gap is the fp32 logits used by Liger versus HF's bf16 logits cast to
-  fp32; loss values agree to ~3e-5 on the first batch.
+- Logits are bf16 in both; the gap is where Liger rounds the gradient
+  (Liger FLCE diagnosis, 2026-11-23). Loss values agree to ~3e-5 on the first batch.
+  Selected with --loss-head liger (or the legacy --use-liger-loss).
 
 Do not call this exact. Use it only as a frozen within-protocol choice for
 every arm of a comparison.
