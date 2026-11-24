@@ -344,3 +344,35 @@ def test_real_model_loss_overrides_are_rejected():
     m = fresh()
     m.config.vocab_size = 33
     assert LE.ineligible(m, labels) == "vocab_size"
+
+
+def test_post_import_class_level_forward_patches_are_rejected(monkeypatch):
+    """PR #3 review (r4675237653): a class-level patch made after liger_exact's import rebinds the class attribute,
+    so a guard comparing against the live class followed the patch. The snapshots must not; restoring re-qualifies."""
+    from transformers import LlamaConfig
+    from transformers.models.llama import modeling_llama
+
+    torch.manual_seed(0)
+    cfg = LlamaConfig(vocab_size=32, hidden_size=16, intermediate_size=32, num_hidden_layers=1, num_attention_heads=2,
+                      num_key_value_heads=1, max_position_embeddings=16)
+    m = transformers.LlamaForCausalLM(cfg)
+    m.lm_head.weight.requires_grad_(False)
+    labels = torch.zeros(1, 8, dtype=torch.long)
+    assert LE.ineligible(m, labels) == "not_cuda"  # control: every contract check passes on CPU
+    stock = modeling_llama.LlamaForCausalLM.forward
+
+    def doubled(self, *a, **k):
+        out = stock(self, *a, **k)
+        out.loss = out.loss * 2
+        return out
+
+    monkeypatch.setattr(modeling_llama.LlamaForCausalLM, "forward", doubled)
+    assert type(m).forward is doubled
+    assert LE.ineligible(m, labels) == "model_forward"
+    monkeypatch.undo()
+    assert LE.ineligible(m, labels) == "not_cuda"
+    linear = torch.nn.Linear.forward
+    monkeypatch.setattr(torch.nn.Linear, "forward", lambda self, x: linear(self, x) * 0.5)
+    assert LE.ineligible(m, labels) == "lm_head_forward_override"
+    monkeypatch.undo()
+    assert LE.ineligible(m, labels) == "not_cuda"
