@@ -549,6 +549,8 @@ elif state == "conv_rnn_ieee":
     b.cudnn.conv.fp32_precision = b.cudnn.rnn.fp32_precision = "ieee"
 elif state == "mkldnn_matmul_bf16":
     b.mkldnn.matmul.fp32_precision = "bf16"
+elif state == "mkldnn_conv_bf16":  # every legacy getter still readable: only the node clause rejects it
+    b.mkldnn.conv.fp32_precision = "bf16"
 elif state == "medium":
     torch.set_float32_matmul_precision("medium")
 elif state == "new_matmul_tf32":
@@ -563,7 +565,7 @@ def read(get):
     except RuntimeError:
         return "unreadable"
 def snap():
-    nodes = (b, b.cuda.matmul, b.cudnn, b.cudnn.conv, b.cudnn.rnn, b.mkldnn, b.mkldnn.matmul)
+    nodes = (b, b.cuda.matmul, b.cudnn, b.cudnn.conv, b.cudnn.rnn, b.mkldnn, b.mkldnn.matmul, b.mkldnn.conv)
     return [read(torch.get_float32_matmul_precision), read(lambda: b.cuda.matmul.allow_tf32),
             read(lambda: b.cudnn.allow_tf32), [getattr(n, "fp32_precision", None) for n in nodes],
             torch.are_deterministic_algorithms_enabled(), torch.get_num_threads(),
@@ -592,7 +594,7 @@ ADMITTED = ("defaults", "legacy_on", "legacy_off")  # the precision states the l
 
 
 @pytest.mark.parametrize("state", ADMITTED + ("medium", "new_matmul_tf32", "new_global_tf32", "new_cudnn_tf32",
-                                              "conv_rnn_ieee", "mkldnn_matmul_bf16"))
+                                              "conv_rnn_ieee", "mkldnn_matmul_bf16", "mkldnn_conv_bf16"))
 def test_dedicated_evaluator_restores_the_whole_precision_state(state):
     """1ecb4c1 review: the dedicated scope's legacy TF32 writes change the new fp32_precision API state (tf32 -> ieee
     even where torch refuses to read the legacy flag, "none" -> "ieee" from the defaults, "medium" left unreadable),
