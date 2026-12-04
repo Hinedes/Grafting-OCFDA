@@ -35,5 +35,20 @@ class ValidationSplit(unittest.TestCase):
                          (b1_constants.H01_VAL_SET_SIZE, b1_constants.H01_VAL_SPLIT_SEED))
 
 
+class CheckpointProvenance(unittest.TestCase):
+    """TRAIN writes the H01 metadata PROTOCOL qualifies; both name the same metadata file."""
+
+    def test_protocol_reads_the_file_train_writes(self):
+        from fine_tuning.protocol import h01_admission
+
+        self.assertEqual(h01_admission.METADATA_NAME, checkpoints.METADATA_NAME)
+
+    def test_train_guards_writing_with_protocols_required_fields(self):
+        from fine_tuning.protocol import h01_admission
+        from fine_tuning.train import finetune
+
+        self.assertIs(finetune.h01_missing_required, h01_admission.missing_required)
+
+
 if __name__ == "__main__":
     unittest.main()

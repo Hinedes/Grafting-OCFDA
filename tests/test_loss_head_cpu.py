@@ -250,9 +250,10 @@ def test_h01_cli_loss_head(argv, expected, monkeypatch):
     seen = {}
     monkeypatch.setattr(h01_train, "train", lambda **kw: seen.update(kw))
     monkeypatch.setattr(h01_train, "load_support_with_provenance",
-                        lambda arm, s, m: ({"supports": {}, "geometry": "aligned", "k": 57}, {"arm": arm}))
+                        lambda arm, s, m, c: ({"supports": {}, "geometry": "aligned", "k": 57}, {"arm": arm}))
     base = ["h01_train", "--model", "m", "--train-data", "d", "--artifact-manifest", "a", "--support-json", "s",
-            "--support-manifest", "sm", "--arm", "importance", "--output-dir", "o", "--seed", "1"]
+            "--support-manifest", "sm", "--calibration-manifest", "cm", "--arm", "importance", "--output-dir", "o",
+            "--seed", "1"]
     monkeypatch.setattr(sys, "argv", base + argv)
     h01_train.main()
     assert {k: seen[k] for k in expected} == expected

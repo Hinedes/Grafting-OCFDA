@@ -114,8 +114,34 @@ def _verify_scored_support(arm: str, payload: Mapping[str, Any], manifest: Mappi
     return True
 
 
+CUSTODY_KEYS = ("manifest_sha256", "unit", "unit_sha256", "validation", "source_sha256")
+
+
+def verify_calibration_custody(record: Mapping[str, Any], calibration_manifest: str | Path) -> dict[str, Any]:
+    """Bind a scored record to the calibration manifest its scores came from.
+
+    Any unit the manifest custodies is structurally valid here: the pool, a subset, the diagnostic set, an n-curve draw.
+    Which units an experiment may use is the experiment's declaration (PROTOCOL), not SELECT's. The reserve is never
+    materialized, so no support can come from it. Adds the unit's custody and the split the pool excludes."""
+
+    from .h01_calibration import manifest_sha256, manifest_split, read_manifest
+
+    calibration = dict(record.get("calibration") or {})
+    manifest = read_manifest(calibration_manifest)
+    if manifest_sha256(manifest) != calibration.get("manifest_sha256"):
+        raise ValueError(f"{calibration_manifest} is not the calibration manifest the scores were taken from")
+    unit = calibration.get("unit")
+    if unit not in manifest["units"] or unit == "reserve":
+        raise ValueError(f"calibration unit {unit!r} is not a materializable unit of {calibration_manifest}")
+    if manifest["unit_sha256"][unit] != calibration.get("unit_sha256"):
+        raise ValueError(f"calibration unit {unit!r} hash does not match {calibration_manifest}")
+    calibration.update(validation=manifest_split(manifest), source_sha256=manifest["source"]["sha256"])
+    return dict(record, calibration=calibration, custody_verified=True)
+
+
 def check_record(arm: str, record: Any) -> None:
-    """Structural check of a provenance record handed to train() (the CLI path builds it with support_provenance)."""
+    """Structural check of a provenance record handed to train() (the CLI path builds it with support_provenance and,
+    for a scored arm, verify_calibration_custody)."""
 
     ok = isinstance(record, Mapping) and record.get("arm") == arm and isinstance(record.get("support_sha256"), str) \
         and len(record["support_sha256"]) == 64
@@ -124,20 +150,27 @@ def check_record(arm: str, record: Any) -> None:
     elif ok:
         calibration = record.get("calibration")
         ok = record.get("support_manifest_format") == SCORE_MANIFEST_FORMAT and record.get("scores_verified") is True \
-            and isinstance(calibration, Mapping) and {"manifest_sha256", "unit", "unit_sha256"} <= set(calibration)
+            and record.get("custody_verified") is True and isinstance(calibration, Mapping) \
+            and set(CUSTODY_KEYS) <= set(calibration) and isinstance(calibration["validation"], Mapping) \
+            and {"size", "split_seed", "indices_sha256"} <= set(calibration["validation"])
     if not ok:
         raise ValueError(f"H01-GSELECT requires a complete support provenance record for the {arm!r} arm")
 
 
-def load_support_with_provenance(arm: str, support_json: str | Path, support_manifest: str | Path) -> tuple[dict, dict]:
-    """The file path h01_train uses; a scored arm's scores.pt (written beside its manifest by h01_score) is verified."""
+def load_support_with_provenance(arm: str, support_json: str | Path, support_manifest: str | Path,
+                                 calibration_manifest: str | Path | None = None) -> tuple[dict, dict]:
+    """The file path h01_train uses. A scored arm's scores.pt (written beside its manifest by h01_score) is verified,
+    and with ``calibration_manifest`` so is its calibration custody."""
 
     payload = read_support(support_json)
     manifest = json.loads(Path(support_manifest).read_text(encoding="utf-8"))
     scores = None if arm == "random" else Path(support_manifest).with_name("scores.pt")
     if scores is not None and not scores.is_file():
         raise ValueError(f"the {arm} arm requires the scores file {scores} named by its scoring manifest")
-    return payload, support_provenance(arm, payload, manifest, scores=scores)
+    record = support_provenance(arm, payload, manifest, scores=scores)
+    if arm != "random" and calibration_manifest is not None:
+        record = verify_calibration_custody(record, calibration_manifest)
+    return payload, record
 
 
 def main() -> None:

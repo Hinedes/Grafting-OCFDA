@@ -41,6 +41,8 @@ from ..graft.ocfda import (
 from ..graft.graft_artifact import save_graft
 
 from ..selection.h01_arms import ARMS as GSELECT_ARMS, check_record as check_gselect_record, random_support
+from ..selection.h01_calibration import split_identity, split_indices
+from ..protocol.h01_admission import missing_required as h01_missing_required
 from ..protocol.h01_objective import LIntendedCollator
 from ..graft.h01_support import canonical_support, support_sha256
 
@@ -168,6 +170,7 @@ def train(
         loss_head: str = "eager",
         gselect_arm: Optional[str] = None,
         support_provenance: Optional[Mapping[str, Any]] = None,
+        admissible_calibration_units: Optional[Iterable[str]] = None,  # the experiment's declaration; None: none made
 ):
     if adapter_name not in SUPPORTED_ADAPTERS:
         supported = ", ".join(sorted(SUPPORTED_ADAPTERS))
@@ -195,7 +198,14 @@ def train(
         check_gselect_record(gselect_arm, support_provenance)
         if ocfda_geometry != "aligned" or bf16 is not True:  # what H01 checkpoint admission requires at load
             raise ValueError("H01-GSELECT requires ocfda_geometry='aligned' and bf16=True")
-    elif supports is not None or l_intended or gselect_arm is not None or support_provenance is not None:
+        if admissible_calibration_units is not None:  # SELECT verified custody; admissibility is the experiment's
+            admissible_calibration_units = sorted(str(u) for u in admissible_calibration_units)
+            unit = (support_provenance.get("calibration") or {}).get("unit")
+            if not admissible_calibration_units or (gselect_arm != "random" and unit not in admissible_calibration_units):
+                raise ValueError(f"calibration unit {unit!r} is not admissible for this experiment "
+                                 f"(declared: {admissible_calibration_units})")
+    elif supports is not None or l_intended or gselect_arm is not None or support_provenance is not None \
+            or admissible_calibration_units is not None:
         raise ValueError("explicit supports / l_intended / arm provenance require protocol='H01-GSELECT'")
     determinism = _h01_determinism() if protocol == "H01-GSELECT" else None
     if adapter_name == "ocfda":
@@ -558,6 +568,10 @@ def train(
                     "the `--output_dir` or add `--overwrite_output_dir` to train from scratch."
                 )
 
+    validation_split = None
+    if protocol == "H01-GSELECT":  # the split this run holds out, and its correspondence with calibration custody
+        validation_split = _h01_validation_split(data["train"], data_path, val_set_size, val_split_seed, gselect_arm,
+                                                 support_provenance)
     if val_set_size > 0:
         train_val = data["train"].train_test_split(
             test_size=val_set_size, shuffle=True, seed=val_split_seed
@@ -775,8 +789,11 @@ def train(
                 }
             )
         if protocol == "H01-GSELECT":
-            metadata.update({"gselect_arm": gselect_arm, "support_provenance": dict(support_provenance),
-                             "determinism": determinism})
+            metadata.update(_h01_metadata(gselect_arm, support_provenance, determinism, validation_split,
+                                          admissible_calibration_units))
+            missing = h01_missing_required(metadata)
+            if missing:  # a new checkpoint carries the provenance its declared protocol requires
+                raise RuntimeError(f"H01-GSELECT checkpoint metadata lacks required provenance: {missing}")
         if adapter_name == "ocfda":
             save_graft(model, output_dir, extra_metadata=metadata, legacy_checkpoint=True)
         else:
@@ -792,6 +809,32 @@ def train(
 
 
 LOSS_HEADS = ("auto", "eager", "exact_chunked", "liger")
+
+
+def _h01_validation_split(dataset: Any, data_path: str, val_set_size: int, val_split_seed: int, gselect_arm: str,
+                          support_provenance: Mapping[str, Any]) -> dict:
+    """Identity of the split train() is about to hold out. A scored arm's calibration pool excludes one split of one
+    source file; the run must hold out that same split of that same file, whatever split its protocol declares."""
+
+    validation_split = split_identity(split_indices(dataset, val_set_size, val_split_seed), val_set_size,
+                                      val_split_seed)
+    if gselect_arm != "random":
+        custody = support_provenance["calibration"]
+        if dict(custody["validation"]) != validation_split:
+            raise ValueError(f"the training split {validation_split} does not correspond to the calibration custody's "
+                             f"split {dict(custody['validation'])}")
+        if not os.path.isfile(data_path) or sha256_file(data_path) != custody["source_sha256"]:
+            raise ValueError("the training data is not the source file the calibration custody names")
+    return validation_split
+
+
+def _h01_metadata(gselect_arm: str, support_provenance: Mapping[str, Any], determinism: Mapping[str, Any],
+                  validation_split: Mapping[str, Any], admissible_calibration_units: Optional[list]) -> dict:
+    """The H01-specific part of checkpoint metadata (the rest is shared with every OCFDA run)."""
+
+    return {"gselect_arm": gselect_arm, "support_provenance": dict(support_provenance),
+            "determinism": dict(determinism), "validation_split": dict(validation_split),
+            "admissible_calibration_units": admissible_calibration_units}
 
 
 def _h01_determinism() -> dict:

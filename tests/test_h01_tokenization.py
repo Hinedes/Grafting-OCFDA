@@ -30,6 +30,8 @@ from fine_tuning.protocol.h01_objective import (
 )
 from fine_tuning.graft.h01_support import canonical_support, support_sha256
 from fine_tuning.graft.ocfda import OCFDA_PROJECTIONS
+from fine_tuning.foundation.artifacts import sha256_file
+from fine_tuning.selection.h01_calibration import split_identity
 
 # 32 is too small: the instruction template alone is about 30-45 tokens.
 CUTOFF = 96
@@ -261,10 +263,71 @@ class TrainPipelineTests(unittest.TestCase):
             gselect_arm="importance",
             support_provenance={"arm": "importance", "support_sha256": support_sha256(payload),
                                 "support_manifest_format": "h01-score-manifest-v1", "scores_verified": True,
-                                "calibration": {"manifest_sha256": "m", "unit": "subset_0", "unit_sha256": "u"}},
+                                "custody_verified": True,
+                                # this run declares val_set_size=0; its custody must record that same split and file
+                                "calibration": {"manifest_sha256": "m", "unit": "subset_0", "unit_sha256": "u",
+                                                "validation": split_identity([], 0, 42),
+                                                "source_sha256": sha256_file(str(self.data_path))}},
             bf16=True,
         )
         self._check_masking_collator(captured)
+
+    def _h01_save(self, output_dir):
+        """train() through the real save path with a Trainer that takes zero steps (no optimisation, CPU)."""
+
+        class NoStepTrainer:
+            def __init__(self, **kwargs):
+                self.state = mock.Mock(global_step=0)
+
+            def add_callback(self, callback):
+                pass
+
+            def train(self, resume_from_checkpoint=None):
+                pass
+
+        payload = canonical_support(
+            {str(layer): {p: list(range(57)) for p in OCFDA_PROJECTIONS} for layer in range(2)},
+            num_layers=2, hidden_size=16, intermediate_size=64, k=57, geometry="aligned")
+        manifest = Path(self.tmp.name) / "manifest_save.json"
+        manifest.write_text(json.dumps({"protocol": "B1-OCFDA", "model": str(self.model_dir), "model_revision": "",
+                                        "tokenizer_revision": ""}))
+        record = {"arm": "importance", "support_sha256": support_sha256(payload), "support_manifest_sha256": "b" * 64,
+                  "support_manifest_format": "h01-score-manifest-v1", "scores_sha256": "c" * 64,
+                  "scores_verified": True, "custody_verified": True,
+                  "calibration": {"manifest_sha256": "m", "unit": "pool", "unit_sha256": "u",
+                                  "validation": split_identity([], 0, 42),
+                                  "source_sha256": sha256_file(str(self.data_path))}}
+        with mock.patch.object(finetune, "Trainer", NoStepTrainer), \
+                mock.patch.object(finetune, "_h01_determinism", lambda: {
+                    "deterministic_algorithms": True, "warn_only": False, "cuda_matmul_tf32": False,
+                    "cudnn_tf32": False, "cublas_workspace_config": ":4096:8"}):
+            finetune.train(base_model=str(self.model_dir), data_path=str(self.data_path), output_dir=str(output_dir),
+                           adapter_name="ocfda", val_set_size=0, cutoff_len=CUTOFF, batch_size=1, micro_batch_size=1,
+                           num_epochs=1, seed=0, l_intended=True, supports=payload["supports"], ocfda_k=57,
+                           ocfda_geometry="aligned", support_seed=None, artifact_manifest_path=str(manifest),
+                           optimizer_name="adamw", protocol="H01-GSELECT", method_name="h01-importance",
+                           gselect_arm="importance", support_provenance=record, bf16=True, save_model=True,
+                           admissible_calibration_units=["pool"])
+
+    def test_new_h01_checkpoint_carries_the_provenance_its_protocol_requires(self):
+        """D2/D3: a checkpoint train() writes has every required field, including its effective split."""
+        from fine_tuning.protocol import h01_admission
+
+        out = Path(self.tmp.name) / "saved"
+        self._h01_save(out)
+        metadata = json.loads((out / h01_admission.METADATA_NAME).read_text())
+        self.assertEqual(h01_admission.missing_required(metadata), [])
+        self.assertEqual(metadata["validation_split"], split_identity([], 0, 42))
+        self.assertEqual(metadata["admissible_calibration_units"], ["pool"])
+        self.assertEqual(metadata["support_provenance"]["calibration"]["unit"], "pool")
+        # incomplete H01 metadata is refused before anything is written
+        bad = Path(self.tmp.name) / "refused"
+        drop = lambda *a: {k: v for k, v in real(*a).items() if k != "validation_split"}  # noqa: E731
+        real = finetune._h01_metadata
+        with mock.patch.object(finetune, "_h01_metadata", drop), \
+                self.assertRaisesRegex(RuntimeError, "lacks required provenance"):
+            self._h01_save(bad)
+        self.assertFalse((bad / h01_admission.METADATA_NAME).exists())
 
 
 if __name__ == "__main__":

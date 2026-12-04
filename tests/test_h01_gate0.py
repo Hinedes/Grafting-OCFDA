@@ -303,6 +303,14 @@ class ScoringCliCustody(unittest.TestCase):
         for arm, out in (("importance", self.top), ("low", self.bottom)):
             payload, record = h01_arms.load_support_with_provenance(arm, out / "support.json", out / "manifest.json")
             self.assertEqual(record["calibration"]["unit"], "ncurve_n25_d0")
+            # with its calibration manifest the record is custody-verified and complete for train() (D1, D3)
+            _, verified = h01_arms.load_support_with_provenance(arm, out / "support.json", out / "manifest.json",
+                                                                self.root / "calibration.json")
+            self.assertEqual(verified["calibration"]["validation"], h01_calibration.manifest_split(self.calibration))
+            self.assertEqual(verified["calibration"]["unit"], "ncurve_n25_d0")
+            h01_arms.check_record(arm, verified)
+            with self.assertRaisesRegex(ValueError, "complete support provenance"):
+                h01_arms.check_record(arm, record)
         with self.assertRaisesRegex(ValueError, "selection"):
             h01_arms.load_support_with_provenance("low", self.top / "support.json", self.top / "manifest.json")
 

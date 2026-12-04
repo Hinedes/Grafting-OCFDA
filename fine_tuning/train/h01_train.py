@@ -25,6 +25,11 @@ def main() -> None:
                         help="importance / low: a scoring manifest; random: a random-support manifest")
     parser.add_argument("--support-manifest", required=True,
                         help="manifest binding --support-json to --arm (h01_score or h01_arms output)")
+    parser.add_argument("--calibration-manifest", default="",
+                        help="importance / low: the calibration manifest the scores were taken from (custody)")
+    parser.add_argument("--admissible-unit", action="append", default=None,
+                        help="calibration unit this experiment admits (repeatable); omitted: no declaration, recorded "
+                        "as such")
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--lr", type=float, default=5e-4)
@@ -53,7 +58,10 @@ def main() -> None:
 
     if args.use_liger_loss and args.loss_head not in (None, "liger"):
         parser.error(f"--use-liger-loss conflicts with --loss-head {args.loss_head}")
-    payload, provenance = load_support_with_provenance(args.arm, args.support_json, args.support_manifest)
+    if args.arm != "random" and not args.calibration_manifest:
+        parser.error(f"--arm {args.arm} requires --calibration-manifest")
+    payload, provenance = load_support_with_provenance(args.arm, args.support_json, args.support_manifest,
+                                                       args.calibration_manifest or None)
     train(
         base_model=args.model,
         data_path=args.train_data,
@@ -62,6 +70,7 @@ def main() -> None:
         method_name=method_name(args.arm),
         gselect_arm=args.arm,
         support_provenance=provenance,
+        admissible_calibration_units=args.admissible_unit,
         model_revision=args.revision,
         tokenizer_revision=args.revision,
         support_seed=None,

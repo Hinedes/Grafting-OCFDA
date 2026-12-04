@@ -115,7 +115,8 @@ class ArmIdentity(unittest.TestCase):
                                                                                  d / "manifest.json")
         payload, record = load(self.dir / "s")
         self.assertIs(record["scores_verified"], True)
-        h01_arms.check_record("importance", record)
+        with self.assertRaisesRegex(ValueError, "complete support provenance"):  # custody not yet verified (D1/D3)
+            h01_arms.check_record("importance", record)
         # a manifest that names a support which is not the top-k of its scores
         bottom = select_supports(-scores, k=C.K, **SHAPE)
         write_scoring_artifacts(self.dir / "x", scores, bottom, metadata=meta)
@@ -147,6 +148,68 @@ class ArmIdentity(unittest.TestCase):
         with mock.patch.object(sys, "argv", [a for a in argv if a not in ("--arm", "random")]):
             with self.assertRaises(SystemExit):
                 h01_train.main()
+
+
+def scored_record(payload, unit="subset_0", validation=None, source_sha256="s" * 64):
+    """A complete, custody-verified importance record (as h01_train builds it) for train()-side tests."""
+    from fine_tuning.selection.h01_calibration import split_identity
+
+    return {"arm": "importance", "support_sha256": support_sha256(payload), "support_manifest_sha256": "x" * 64,
+            "support_manifest_format": h01_arms.SCORE_MANIFEST_FORMAT, "scores_sha256": "y" * 64,
+            "scores_verified": True, "custody_verified": True,
+            "calibration": {"manifest_sha256": "m", "unit": unit, "unit_sha256": "u", "source_sha256": source_sha256,
+                            "validation": validation or split_identity(range(120), 120, 42)}}
+
+
+class CalibrationCustodyOfScoredSupports(unittest.TestCase):
+    """D1: SELECT produces and verifies supports from the pool or a declared subset alike; admissibility is not its call."""
+
+    @classmethod
+    def setUpClass(cls):
+        from fine_tuning.selection import h01_calibration as cal
+
+        cls.cal = cal
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.manifest = cal.build_manifest()
+        cls.path = Path(cls.tmp.name) / "calibration.json"
+        cls.digest = cal.write_manifest(cls.path, cls.manifest)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def record(self, unit, **calibration):
+        payload = canonical_support(generate_supports(intermediate_size=C.INTERMEDIATE, num_layers=C.LAYERS, k=C.K,
+                                                      geometry="aligned", support_seed=1), **SHAPE, k=C.K)
+        custody = {"manifest_sha256": self.digest, "unit": unit,
+                   "unit_sha256": self.manifest["unit_sha256"].get(unit, "0" * 64)}
+        custody.update(calibration)
+        return {"arm": "importance", "support_sha256": support_sha256(payload), "support_manifest_sha256": "x" * 64,
+                "support_manifest_format": h01_arms.SCORE_MANIFEST_FORMAT, "scores_sha256": "y" * 64,
+                "scores_verified": True, "calibration": custody}
+
+    def test_pool_and_subset_units_are_both_verifiable_with_their_identity_kept(self):
+        for unit in ("pool", "subset_0", "diagnostic", "ncurve_n25_d0"):
+            with self.subTest(unit=unit):
+                verified = h01_arms.verify_calibration_custody(self.record(unit), self.path)
+                self.assertIs(verified["custody_verified"], True)
+                self.assertEqual(verified["calibration"]["unit"], unit)
+                self.assertEqual(verified["calibration"]["validation"], self.cal.manifest_split(self.manifest))
+                self.assertEqual(verified["calibration"]["source_sha256"], self.manifest["source"]["sha256"])
+                h01_arms.check_record("importance", verified)
+                unflagged = {k: v for k, v in verified.items() if k != "custody_verified"}  # keys alone do not suffice
+                with self.assertRaisesRegex(ValueError, "complete support provenance"):
+                    h01_arms.check_record("importance", unflagged)
+
+    def test_custody_violations_are_refused(self):
+        with self.assertRaisesRegex(ValueError, "not a materializable unit"):
+            h01_arms.verify_calibration_custody(self.record("reserve"), self.path)
+        with self.assertRaisesRegex(ValueError, "not a materializable unit"):
+            h01_arms.verify_calibration_custody(self.record("subset_9"), self.path)
+        with self.assertRaisesRegex(ValueError, "hash does not match"):
+            h01_arms.verify_calibration_custody(self.record("pool", unit_sha256="0" * 64), self.path)
+        with self.assertRaisesRegex(ValueError, "not the calibration manifest"):
+            h01_arms.verify_calibration_custody(self.record("pool", manifest_sha256="0" * 64), self.path)
 
 
 class TrainingDeterminismAndArmValidation(unittest.TestCase):
@@ -257,6 +320,90 @@ class TrainingDeterminismAndArmValidation(unittest.TestCase):
         self.assertEqual(run(good), "reached_data")
         with self.assertRaisesRegex(ValueError, "not OCFDA's draw for its recorded seed"):
             run(dict(good, seed=7002))
+
+    def test_unit_admissibility_is_the_experiments_declaration(self):
+        """D1: undeclared admits any custodied unit (recorded as undeclared); a declaration is enforced before load."""
+        payload = canonical_support(generate_supports(intermediate_size=C.INTERMEDIATE, num_layers=C.LAYERS, k=C.K,
+                                                      geometry="aligned", support_seed=1), **SHAPE, k=C.K)
+        scored = dict(method_name="h01-importance", gselect_arm="importance")
+        for unit, declared in (("pool", None), ("subset_0", None), ("pool", ["pool", "subset_0"]),
+                               ("subset_0", ["subset_0"])):
+            with self.subTest(unit=unit, declared=declared):
+                self.assertEqual(self._train(mock.Mock(), **self.h01(**scored, support_provenance=scored_record(
+                    payload, unit), admissible_calibration_units=declared)), "reached_load")
+        for unit, declared in (("pool", ["subset_0"]), ("subset_0", [])):
+            with self.subTest(unit=unit, declared=declared), self.assertRaisesRegex(ValueError, "not admissible"):
+                self._train(mock.Mock(), **self.h01(**scored, support_provenance=scored_record(payload, unit),
+                                                    admissible_calibration_units=declared))
+
+    def test_training_split_must_correspond_to_the_calibration_custody(self):
+        """D3, through train(): the split is checked against custody after the data loads, before any training."""
+        from transformers import LlamaConfig, LlamaForCausalLM
+
+        from fine_tuning.foundation.artifacts import sha256_file
+        from fine_tuning.selection.h01_calibration import split_identity
+
+        data = Path(self.tmp.name) / "train.json"
+        data.write_text("".join(json.dumps({"instruction": f"q{i}", "input": "", "output": f"a{i}"}) + "\n"
+                                for i in range(12)))
+        payload, _ = h01_arms.random_support(7001, num_layers=2, hidden_size=16, intermediate_size=64, k=57)
+        host = lambda *a, **k: LlamaForCausalLM(LlamaConfig(  # noqa: E731
+            vocab_size=64, hidden_size=16, intermediate_size=64, num_hidden_layers=2, num_attention_heads=2,
+            num_key_value_heads=2))
+        custody_split = split_identity(range(3), 3, 42)  # a declared 3/42 split, but not the indices 3/42 gives here
+        record = scored_record(payload, validation=custody_split, source_sha256=sha256_file(str(data)))
+        with mock.patch.object(finetune, "_h01_determinism", mock.Mock(return_value={})), \
+                mock.patch.object(finetune.AutoModelForCausalLM, "from_pretrained", side_effect=host), \
+                mock.patch.object(finetune.AutoTokenizer, "from_pretrained", return_value=mock.MagicMock()), \
+                self.assertRaisesRegex(ValueError, "does not correspond to the calibration custody"):
+            finetune.train(base_model="unused", data_path=str(data), val_set_size=3, val_split_seed=42,
+                           **self.h01(method_name="h01-importance", gselect_arm="importance",
+                                      supports=payload["supports"], support_provenance=record))
+
+
+class H01SplitCorrespondence(unittest.TestCase):
+    """D3: the invariant is correspondence with custody, for whatever split the run declares."""
+
+    def setUp(self):
+        from datasets import Dataset
+
+        from fine_tuning.foundation.artifacts import sha256_file
+        from fine_tuning.selection.h01_calibration import split_identity, split_indices
+
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "train.json"
+        self.path.write_text(json.dumps([{"instruction": f"q{i}", "input": "", "output": f"a{i}"} for i in range(40)]))
+        self.data = Dataset.from_list(json.loads(self.path.read_text()))
+        self.source = sha256_file(str(self.path))
+        self.identity = lambda size, seed: split_identity(split_indices(self.data, size, seed), size, seed)
+        self.payload = canonical_support(generate_supports(intermediate_size=C.INTERMEDIATE, num_layers=C.LAYERS,
+                                                           k=C.K, geometry="aligned", support_seed=1), **SHAPE, k=C.K)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def check(self, size, seed, custody_split, source=None, arm="importance"):
+        record = scored_record(self.payload, validation=custody_split, source_sha256=source or self.source)
+        return finetune._h01_validation_split(self.data, str(self.path), size, seed, arm, record)
+
+    def test_declared_splits_that_correspond_are_accepted_and_identified(self):
+        for size, seed in ((10, 42), (5, 7), (0, 42)):  # 0: no validation split, which custody must then also record
+            with self.subTest(size=size, seed=seed):
+                self.assertEqual(self.check(size, seed, self.identity(size, seed)), self.identity(size, seed))
+        self.assertEqual(self.identity(10, 42)["size"], 10)
+        self.assertNotEqual(self.identity(10, 42), self.identity(10, 43))
+
+    def test_a_split_that_does_not_correspond_is_refused(self):
+        for size, seed, custody in ((10, 43, (10, 42)), (12, 42, (10, 42)), (0, 42, (10, 42))):
+            with self.subTest(size=size, seed=seed), self.assertRaisesRegex(ValueError, "does not correspond"):
+                self.check(size, seed, self.identity(*custody))
+        with self.assertRaisesRegex(ValueError, "not the source file"):
+            self.check(10, 42, self.identity(10, 42), source="0" * 64)
+
+    def test_random_arm_records_its_split_without_custody(self):
+        record = {"arm": "random"}
+        self.assertEqual(finetune._h01_validation_split(self.data, str(self.path), 5, 7, "random", record),
+                         self.identity(5, 7))
 
 if __name__ == "__main__":
     unittest.main()
