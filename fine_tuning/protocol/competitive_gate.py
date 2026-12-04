@@ -704,11 +704,11 @@ def cmd_plan(args: argparse.Namespace) -> int:
     print("\nevaluator invocation matches the validated B1 evaluator (frozen flags verified).")
     print("no existing confirmatory artifact is touched: gate writes only under the gate dir above.")
     print("\nMI300X sequence:")
-    print("  python -m fine_tuning.competitive_gate run --phase selection [...]   # 6 tuning trainings")
-    print("  python -m fine_tuning.competitive_gate status [...]                   # inspect selection/selection.json")
-    print("  python -m fine_tuning.competitive_gate run --phase final [...]       # 6 full trainings")
-    print("  python -m fine_tuning.competitive_gate summarize [...]")
-    print("  python -m fine_tuning.competitive_gate export [...]")
+    print("  python -m fine_tuning.protocol.competitive_gate run --phase selection [...]   # 6 tuning trainings")
+    print("  python -m fine_tuning.protocol.competitive_gate status [...]                   # inspect selection/selection.json")
+    print("  python -m fine_tuning.protocol.competitive_gate run --phase final [...]       # 6 full trainings")
+    print("  python -m fine_tuning.protocol.competitive_gate summarize [...]")
+    print("  python -m fine_tuning.protocol.competitive_gate export [...]")
     return 0
 
 
