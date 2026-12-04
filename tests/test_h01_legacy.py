@@ -183,9 +183,19 @@ class H01LegacyTests(unittest.TestCase):
             "weight_decay": 0.0,
             "bf16": True,
             "training_seed": 2001,
+            "gselect_arm": "importance",
+            "support_provenance": {"arm": "importance", "support_sha256": "a" * 64},
+            "determinism": {"deterministic_algorithms": True},
         }
         _validate_h01_metadata(valid)
+        _validate_h01_metadata(dict(valid, method="h01-random", gselect_arm="random",
+                                    support_provenance={"arm": "random", "support_sha256": "a" * 64}))
         for key, value in (
+            ("gselect_arm", "random"),
+            ("gselect_arm", None),
+            ("support_provenance", {"arm": "importance", "support_sha256": "b" * 64}),
+            ("support_provenance", None),
+            ("determinism", {"deterministic_algorithms": False}),
             ("support_sha256", "bad"),
             ("l_intended", False),
             ("support_seed", 9001),

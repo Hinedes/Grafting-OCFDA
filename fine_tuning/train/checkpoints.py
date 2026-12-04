@@ -34,6 +34,7 @@ from ..protocol.b1_constants import (
 )
 
 METADATA_NAME = "supertuning_config.json"
+H01_ARMS = ("importance", "random", "low")  # fine_tuning.h01_arms.ARMS
 
 
 def _validate_b1_provenance(
@@ -186,8 +187,16 @@ def _validate_h01_metadata(metadata: dict[str, Any]) -> None:
         )
     except (TypeError, ValueError):
         valid_hash = False
+    arm = metadata.get("gselect_arm")
+    provenance = metadata.get("support_provenance")
     if (
-        metadata.get("method") != "h01-importance"
+        arm not in H01_ARMS
+        or metadata.get("method") != f"h01-{arm}"
+        or not isinstance(provenance, dict)
+        or provenance.get("arm") != arm
+        or provenance.get("support_sha256") != support_hash
+        or not isinstance(metadata.get("determinism"), dict)
+        or metadata["determinism"].get("deterministic_algorithms") is not True
         or metadata.get("geometry") != "aligned"
         or metadata.get("target_modules") != ["gate_proj", "up_proj", "down_proj"]
         or metadata.get("ocfda_k") != B1_OCFDA_K

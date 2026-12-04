@@ -10,7 +10,7 @@ from __future__ import annotations
 import argparse
 
 from fine_tuning.train.finetune import train
-from fine_tuning.graft.h01_support import read_support
+from fine_tuning.selection.h01_arms import ARMS, load_support_with_provenance, method_name
 
 
 def main() -> None:
@@ -20,6 +20,10 @@ def main() -> None:
     parser.add_argument("--train-data", required=True)
     parser.add_argument("--artifact-manifest", required=True)
     parser.add_argument("--support-json", required=True)
+    parser.add_argument("--arm", required=True, choices=ARMS,
+                        help="importance / low: a scoring manifest; random: a random-support manifest")
+    parser.add_argument("--support-manifest", required=True,
+                        help="manifest binding --support-json to --arm (h01_score or h01_arms output)")
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--lr", type=float, default=5e-4)
@@ -48,13 +52,15 @@ def main() -> None:
 
     if args.use_liger_loss and args.loss_head not in (None, "liger"):
         parser.error(f"--use-liger-loss conflicts with --loss-head {args.loss_head}")
-    payload = read_support(args.support_json)
+    payload, provenance = load_support_with_provenance(args.arm, args.support_json, args.support_manifest)
     train(
         base_model=args.model,
         data_path=args.train_data,
         output_dir=args.output_dir,
         adapter_name="ocfda",
-        method_name="h01-importance",
+        method_name=method_name(args.arm),
+        gselect_arm=args.arm,
+        support_provenance=provenance,
         model_revision=args.revision,
         tokenizer_revision=args.revision,
         support_seed=None,

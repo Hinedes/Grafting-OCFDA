@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 import torch
 
@@ -29,6 +29,12 @@ class ScoreResult:
     scores: torch.Tensor
     total_tokens: int
     fallback_used: bool
+    # layer -> {"channels": [...], "gate_proj": (n, H), "up_proj": (n, H), "down_proj": (H, n)}: the signed mean
+    # gradient of each retained channel group (on CPU, in the scorer's precision). Empty unless requested.
+    retained: dict = field(default_factory=dict)
+
+
+SCORER_DTYPES = (torch.float32, torch.float64)
 
 
 def _model_layers(model: Any) -> Any:
@@ -46,6 +52,16 @@ def _shape(value: Any) -> tuple[int, ...]:
     return tuple(int(item) for item in value.shape)
 
 
+def _norms(acc: Mapping[tuple[int, str], torch.Tensor], num_layers: int) -> torch.Tensor:
+    """Per-channel group norms sqrt(|gate row|^2 + |up row|^2 + |down column|^2), on CPU in the accumulator dtype."""
+
+    return torch.stack([
+        (acc[(layer, "gate_proj")].pow(2).sum(dim=1) + acc[(layer, "up_proj")].pow(2).sum(dim=1)
+         + acc[(layer, "down_proj")].pow(2).sum(dim=0)).sqrt().detach().cpu()
+        for layer in range(num_layers)
+    ])
+
+
 def score_batches(
     model: Any,
     batches: Iterable[Mapping[str, torch.Tensor]],
@@ -56,14 +72,22 @@ def score_batches(
     normalization: str = "num_items_in_batch",
     device: Any = None,
     dtype: torch.dtype = torch.float32,
+    retain_channels: Mapping[int, Iterable[int]] | Callable[[torch.Tensor], Mapping[int, Iterable[int]]] | None = None,
 ) -> ScoreResult:
     """Return ``(num_layers, intermediate_size)`` S2 scores on CPU.
+
+    ``dtype`` is the scorer's precision: every per-batch gradient product, the accumulator and the returned scores
+    are computed in it (float32 is the production setting; float64 serves reference checks). The model's own
+    forward/backward precision is the model's. ``retain_channels`` additionally returns the signed mean gradient of
+    those channel groups (cross-half diagnostic, finite-difference probes).
 
     ``batches`` must already be L-intended encoded and collated. The model's
     loss must accept ``labels`` and either ``num_items_in_batch`` or the manual
     ``T_c / T_total`` fallback.
     """
 
+    if dtype not in SCORER_DTYPES:
+        raise ValueError(f"dtype must be one of {SCORER_DTYPES}, got {dtype}")
     if normalization not in {"num_items_in_batch", "manual"}:
         raise ValueError(
             f"normalization must be 'num_items_in_batch' or 'manual', got {normalization!r}"
@@ -116,10 +140,10 @@ def score_batches(
 
                 def backward_hook(grad):
                     source = captured.pop(key)
-                    grad2d = grad.detach().to(torch.float32).reshape(
+                    grad2d = grad.detach().to(dtype).reshape(
                         -1, grad.shape[-1]
                     )
-                    source2d = source.to(torch.float32).reshape(
+                    source2d = source.to(dtype).reshape(
                         -1, source.shape[-1]
                     )
                     acc[key].add_(grad2d.transpose(0, 1) @ source2d)
@@ -190,18 +214,25 @@ def score_batches(
         model.train(was_training)
         model.zero_grad(set_to_none=True)
 
-    scores = torch.empty(
-        (num_layers, intermediate_size), dtype=torch.float32, device="cpu"
-    )
-    for layer in range(num_layers):
-        gate_norm = acc[(layer, "gate_proj")].pow(2).sum(dim=1)
-        up_norm = acc[(layer, "up_proj")].pow(2).sum(dim=1)
-        down_norm = acc[(layer, "down_proj")].pow(2).sum(dim=0)
-        scores[layer] = (gate_norm + up_norm + down_norm).sqrt().detach().cpu()
+    scores = _norms(acc, num_layers)
     if not torch.isfinite(scores).all():
         raise RuntimeError("non-finite H01 scores")
+    retained: dict = {}
+    if callable(retain_channels):  # chosen from this pass's own scores, before the accumulator is freed
+        retain_channels = retain_channels(scores)
+    for layer, channels in (retain_channels or {}).items():
+        layer, channels = int(layer), sorted({int(c) for c in channels})
+        if not 0 <= layer < num_layers or not channels or not (0 <= channels[0] and channels[-1] < intermediate_size):
+            raise ValueError(f"invalid retained channels for layer {layer}")
+        index = torch.tensor(channels, device=acc[(layer, "gate_proj")].device)
+        retained[layer] = {
+            "channels": channels,
+            "gate_proj": acc[(layer, "gate_proj")].index_select(0, index).cpu(),
+            "up_proj": acc[(layer, "up_proj")].index_select(0, index).cpu(),
+            "down_proj": acc[(layer, "down_proj")].index_select(1, index).cpu(),
+        }
     return ScoreResult(
-        scores=scores, total_tokens=total_tokens, fallback_used=fallback_used
+        scores=scores, total_tokens=total_tokens, fallback_used=fallback_used, retained=retained
     )
 
 

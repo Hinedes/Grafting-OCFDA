@@ -28,7 +28,7 @@ from fine_tuning.protocol.h01_objective import (
     encode_calibration_examples,
     generate_prompt,
 )
-from fine_tuning.graft.h01_support import canonical_support
+from fine_tuning.graft.h01_support import canonical_support, support_sha256
 from fine_tuning.graft.ocfda import OCFDA_PROJECTIONS
 
 # 32 is too small: the instruction template alone is about 30-45 tokens.
@@ -231,14 +231,15 @@ class TrainPipelineTests(unittest.TestCase):
         self.assertEqual(count_labels(cal_batch["labels"]), count_shifted(cal_batch["labels"]))
 
     def test_l_intended_train_run_h01_ocfda_path(self):
-        supports = canonical_support(
+        payload = canonical_support(
             {str(layer): {p: list(range(57)) for p in OCFDA_PROJECTIONS} for layer in range(2)},
             num_layers=2,
             hidden_size=16,
             intermediate_size=64,
             k=57,
             geometry="aligned",
-        )["supports"]
+        )
+        supports = payload["supports"]
         manifest = Path(self.tmp.name) / "manifest.json"
         manifest.write_text(json.dumps({
             "protocol": "B1-OCFDA",
@@ -256,6 +257,9 @@ class TrainPipelineTests(unittest.TestCase):
             artifact_manifest_path=str(manifest),
             optimizer_name="adamw",
             protocol="H01-GSELECT",
+            method_name="h01-importance",
+            gselect_arm="importance",
+            support_provenance={"arm": "importance", "support_sha256": support_sha256(payload)},
         )
         self._check_masking_collator(captured)
 

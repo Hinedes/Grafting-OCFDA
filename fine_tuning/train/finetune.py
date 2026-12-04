@@ -8,7 +8,7 @@ import warnings
 from collections import Counter
 from hashlib import sha256
 from importlib.metadata import version
-from typing import Iterable, List, Mapping, Optional
+from typing import Any, Iterable, List, Mapping, Optional
 
 import fire
 import torch
@@ -40,6 +40,7 @@ from ..graft.ocfda import (
 
 from ..graft.graft_artifact import save_graft
 
+from ..selection.h01_arms import ARMS as GSELECT_ARMS
 from ..protocol.h01_objective import LIntendedCollator
 from ..graft.h01_support import canonical_support, support_sha256
 
@@ -165,6 +166,8 @@ def train(
         liger_chunk_mem_const: int = 8,
         ocfda_fast_path: bool = False,
         loss_head: str = "eager",
+        gselect_arm: Optional[str] = None,
+        support_provenance: Optional[Mapping[str, Any]] = None,
 ):
     if adapter_name not in SUPPORTED_ADAPTERS:
         supported = ", ".join(sorted(SUPPORTED_ADAPTERS))
@@ -182,8 +185,16 @@ def train(
             raise ValueError("H01-GSELECT requires l_intended=True")
         if support_seed is not None:
             raise ValueError("H01-GSELECT requires support_seed=None")
-    elif supports is not None or l_intended:
-        raise ValueError("explicit supports / l_intended require protocol='H01-GSELECT'")
+        if gselect_arm not in GSELECT_ARMS:
+            raise ValueError(f"H01-GSELECT requires gselect_arm in {GSELECT_ARMS}, got {gselect_arm!r}")
+        if method_name != f"h01-{gselect_arm}":
+            raise ValueError(f"H01-GSELECT arm {gselect_arm!r} requires method_name='h01-{gselect_arm}'")
+        if not isinstance(support_provenance, Mapping) or support_provenance.get("arm") != gselect_arm \
+                or not support_provenance.get("support_sha256"):
+            raise ValueError("H01-GSELECT requires support provenance for the declared arm")
+    elif supports is not None or l_intended or gselect_arm is not None or support_provenance is not None:
+        raise ValueError("explicit supports / l_intended / arm provenance require protocol='H01-GSELECT'")
+    determinism = _h01_determinism() if protocol == "H01-GSELECT" else None
     if adapter_name == "ocfda":
         target_modules = list(OCFDA_PROJECTIONS)
         if not artifact_manifest_path:
@@ -482,6 +493,14 @@ def train(
             fast_path=ocfda_fast_path,
         )
         verify_zero_graft_noop(model)
+        if protocol == "H01-GSELECT":  # the trained support must be the one the provenance names
+            body = getattr(model, "model", None)
+            resolved = canonical_support(model.ocfda_supports, num_layers=len(body.layers),
+                                         hidden_size=int(model.config.hidden_size),
+                                         intermediate_size=int(model.config.intermediate_size), k=int(ocfda_k),
+                                         geometry=ocfda_geometry)
+            if support_sha256(resolved) != support_provenance["support_sha256"]:
+                raise ValueError("explicit supports do not match the support named by their provenance")
     elif adapter_name == "no":
         pass
 
@@ -746,6 +765,9 @@ def train(
                     },
                 }
             )
+        if protocol == "H01-GSELECT":
+            metadata.update({"gselect_arm": gselect_arm, "support_provenance": dict(support_provenance),
+                             "determinism": determinism})
         if adapter_name == "ocfda":
             save_graft(model, output_dir, extra_metadata=metadata, legacy_checkpoint=True)
         else:
@@ -761,6 +783,20 @@ def train(
 
 
 LOSS_HEADS = ("auto", "eager", "exact_chunked", "liger")
+
+
+def _h01_determinism() -> dict:
+    """G-SELECT training policy (Revision 4 D7): deterministic algorithms on, TF32 off, cuBLAS workspace pinned.
+
+    Set before the model is loaded (no cuBLAS handle exists yet); the B1 path never calls this. Returns the record kept
+    in checkpoint metadata."""
+
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+    torch.use_deterministic_algorithms(True)
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cudnn.allow_tf32 = False
+    return {"deterministic_algorithms": True, "warn_only": False, "cuda_matmul_tf32": False, "cudnn_tf32": False,
+            "cublas_workspace_config": os.environ["CUBLAS_WORKSPACE_CONFIG"]}
 
 
 def _exact_head():
