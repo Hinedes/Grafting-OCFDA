@@ -171,6 +171,19 @@ def train(
         raise ValueError(f"Unsupported adapter_name={adapter_name!r}. Choose one of: {supported}.")
     if supports is not None and adapter_name != "ocfda":
         raise ValueError("explicit supports are only supported for adapter_name='ocfda'")
+    if protocol not in {"B1-OCFDA", "H01-GSELECT"}:
+        raise ValueError(f"unknown protocol {protocol!r}")
+    if protocol == "H01-GSELECT":
+        if adapter_name != "ocfda":
+            raise ValueError("H01-GSELECT requires adapter_name='ocfda'")
+        if supports is None:
+            raise ValueError("H01-GSELECT requires explicit supports")
+        if not l_intended:
+            raise ValueError("H01-GSELECT requires l_intended=True")
+        if support_seed is not None:
+            raise ValueError("H01-GSELECT requires support_seed=None")
+    elif supports is not None or l_intended:
+        raise ValueError("explicit supports / l_intended require protocol='H01-GSELECT'")
     if adapter_name == "ocfda":
         target_modules = list(OCFDA_PROJECTIONS)
         if not artifact_manifest_path:

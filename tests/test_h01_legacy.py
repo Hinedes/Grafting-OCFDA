@@ -5,11 +5,13 @@ import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from fine_tuning.train import finetune
 from fine_tuning.train.finetune import train
 from fine_tuning.train.checkpoints import _validate_h01_metadata, _verify_h01_support_hash
 from fine_tuning.graft.h01_support import (
@@ -114,6 +116,33 @@ class H01LegacyTests(unittest.TestCase):
     def test_explicit_supports_require_ocfda(self):
         with self.assertRaises(ValueError):
             train(adapter_name="lora", supports={"0": {}})
+
+    def _assert_train_rejects_before_load(self, pattern, **kwargs):
+        def fail_load(*args, **kwargs):
+            raise AssertionError("model load reached")
+
+        with mock.patch.object(
+            finetune.AutoModelForCausalLM, "from_pretrained", side_effect=fail_load
+        ), mock.patch.object(
+            finetune.AutoTokenizer, "from_pretrained", side_effect=fail_load
+        ), mock.patch.object(finetune, "load_dataset", side_effect=fail_load):
+            with self.assertRaisesRegex(ValueError, pattern):
+                train(base_model="unused", **kwargs)
+
+    def test_protocol_validation_rejects_before_load(self):
+        supports = {"0": {"gate_proj": [0], "up_proj": [0], "down_proj": [0]}}
+        cases = [
+            ("require protocol='H01-GSELECT'", dict(adapter_name="ocfda", supports=supports)),
+            ("requires explicit supports", dict(adapter_name="ocfda", protocol="H01-GSELECT", l_intended=True, support_seed=None)),
+            ("requires l_intended=True", dict(adapter_name="ocfda", protocol="H01-GSELECT", supports=supports, l_intended=False, support_seed=None)),
+            ("requires support_seed=None", dict(adapter_name="ocfda", protocol="H01-GSELECT", supports=supports, l_intended=True, support_seed=0)),
+            ("requires adapter_name='ocfda'", dict(adapter_name="lora", protocol="H01-GSELECT", supports=None, l_intended=True, support_seed=None)),
+            ("unknown protocol 'X'", dict(adapter_name="ocfda", protocol="X")),
+            ("require protocol='H01-GSELECT'", dict(adapter_name="ocfda", l_intended=True)),
+        ]
+        for pattern, kwargs in cases:
+            with self.subTest(pattern=pattern):
+                self._assert_train_rejects_before_load(pattern, **kwargs)
 
     def test_support_hash_verification(self):
         expected = generate_supports(

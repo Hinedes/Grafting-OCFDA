@@ -1,0 +1,264 @@
+"""CPU-only check: H01 calibration encoding matches the real finetune.train() pipeline.
+
+train() runs for real on a tiny random Llama, saved to a temp dir (no pretrained
+weights), with the Llama-3.2-1B tokenizer from the local HF cache. Only Trainer is
+replaced by a recorder that raises once it has the datasets and the collator.
+"""
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import torch
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+
+from transformers import AutoTokenizer, DataCollatorForSeq2Seq, LlamaConfig, LlamaForCausalLM
+
+import fine_tuning.train.finetune as finetune
+from fine_tuning.protocol.h01_objective import (
+    LIntendedCollator,
+    count_labels,
+    count_shifted,
+    encode_calibration_examples,
+    generate_prompt,
+)
+from fine_tuning.graft.h01_support import canonical_support
+from fine_tuning.graft.ocfda import OCFDA_PROJECTIONS
+
+# 32 is too small: the instruction template alone is about 30-45 tokens.
+CUTOFF = 96
+KEYS = ("input_ids", "attention_mask", "labels")
+LONG_INSTRUCTION = " ".join(["Describe in careful detail the scenery you can see"] * 12)
+
+
+def _find_snapshot():
+    hub = Path(os.environ.get("HF_HUB_CACHE") or Path.home() / ".cache/huggingface/hub")
+    found = sorted((hub / "models--meta-llama--Llama-3.2-1B" / "snapshots").glob("*/tokenizer.json"))
+    return found[0].parent if found else None
+
+
+SNAPSHOT = _find_snapshot()
+
+
+class _Captured(Exception):
+    """Raised by the recording Trainer once train() has built its datasets and collator."""
+
+
+def _point(instruction, inp, output):
+    return {"instruction": instruction, "input": inp, "output": output}
+
+
+def _key(point):
+    return (point["instruction"], point["input"], point["output"])
+
+
+def _exact_cutoff_point(tokenizer):
+    """First output prefix whose prompt is exactly CUTOFF-1 tokens, not ending in EOS."""
+    base = "alpha beta gamma delta epsilon zeta eta theta iota kappa " * 40
+    for n in range(1, len(base) + 1):
+        point = _point("Continue the text.", "", base[:n])
+        ids = tokenizer(finetune.generate_prompt(point))["input_ids"]
+        if len(ids) == CUTOFF - 1 and ids[-1] != tokenizer.eos_token_id:
+            return point
+    raise AssertionError("no text prefix gives cutoff_len-1 prompt tokens")
+
+
+def _data_points(tokenizer):
+    short = _point("Add the numbers.", "2 and 3", "5")
+    long_prompt = _point(LONG_INSTRUCTION, "", "a long answer")
+    exact = _exact_cutoff_point(tokenizer)
+    others = [
+        _point("Translate to French.", "hello world", "bonjour monde"),
+        _point("Name a colour.", "", "blue"),
+    ]
+    return [short, long_prompt, exact, *others]
+
+
+def _set_h01_score_pad(tokenizer):
+    # Mirrors fine_tuning/h01_score.py, which the scorer uses before collating.
+    tokenizer.pad_token_id = 0
+    tokenizer.padding_side = "left"
+
+
+@unittest.skipUnless(SNAPSHOT is not None, "Llama-3.2-1B tokenizer not in local HF cache")
+class TrainPipelineTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        root = Path(cls.tmp.name)
+        cls.tokenizer = AutoTokenizer.from_pretrained(str(SNAPSHOT), local_files_only=True)
+        cls.model_dir = root / "tiny-llama"
+        torch.manual_seed(0)
+        config = LlamaConfig(
+            vocab_size=len(cls.tokenizer),
+            hidden_size=16,
+            intermediate_size=64,
+            num_hidden_layers=2,
+            num_attention_heads=4,
+            num_key_value_heads=2,
+            max_position_embeddings=256,
+        )
+        LlamaForCausalLM(config).save_pretrained(cls.model_dir)
+        cls.tokenizer.save_pretrained(cls.model_dir)
+        cls.data = _data_points(cls.tokenizer)
+        cls.data_path = root / "train.json"
+        cls.data_path.write_text("".join(json.dumps(p) + "\n" for p in cls.data))
+        cls.cases = cls.data[:3]  # short, over-cutoff, exactly cutoff-1
+        cls.plain = cls._run_train()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    @classmethod
+    def _run_train(cls, **overrides):
+        captured = {}
+
+        class FakeTrainer:
+            def __init__(self, **kwargs):
+                captured.update(kwargs)
+                raise _Captured()
+
+        kwargs = dict(
+            base_model=str(cls.model_dir),
+            data_path=str(cls.data_path),
+            output_dir=str(Path(cls.tmp.name) / "out"),
+            adapter_name="no",
+            val_set_size=0,
+            cutoff_len=CUTOFF,
+            batch_size=1,
+            micro_batch_size=1,
+            num_epochs=1,
+            seed=0,
+        )
+        kwargs.update(overrides)
+        with mock.patch.object(finetune, "Trainer", FakeTrainer):
+            try:
+                finetune.train(**kwargs)
+            except _Captured:
+                return captured
+        raise AssertionError("train() returned without reaching Trainer")
+
+    def _by_content(self, dataset):
+        return {(r["instruction"], r["input"], r["output"]): r for r in dataset}
+
+    def _case_features(self, dataset):
+        rows = self._by_content(dataset)
+        return [{k: list(rows[_key(p)][k]) for k in KEYS} for p in self.cases]
+
+    def _calibration_collator(self):
+        _set_h01_score_pad(self.tokenizer)
+        return LIntendedCollator(
+            DataCollatorForSeq2Seq(self.tokenizer, pad_to_multiple_of=8, return_tensors="pt", padding=True)
+        )
+
+    def _check_matches_calibration(self, dataset):
+        self.assertEqual(len(dataset), len(self.data))
+        rows = self._by_content(dataset)
+        for point in self.data:
+            row = rows[_key(point)]
+            expected = encode_calibration_examples(self.tokenizer, [point], max_length=CUTOFF)[0]
+            for key in KEYS:
+                self.assertEqual(list(row[key]), expected[key], f"{key} differs for {point['output']!r}")
+
+    def _check_masking_collator(self, captured):
+        collator = captured["data_collator"]
+        self.assertIsInstance(collator, LIntendedCollator)
+        self._check_matches_calibration(captured["train_dataset"])
+        got = collator(self._case_features(captured["train_dataset"]))
+        want = self._calibration_collator()(
+            encode_calibration_examples(self.tokenizer, self.cases, max_length=CUTOFF)
+        )
+        for key in KEYS:
+            self.assertTrue(torch.equal(got[key], want[key]), f"{key} differs from calibration collator")
+
+    def test_training_examples_match_calibration_encoding(self):
+        self.assertIsNone(self.plain["eval_dataset"])
+        self._check_matches_calibration(self.plain["train_dataset"])
+
+    def test_boundary_cases(self):
+        eos = self.tokenizer.eos_token_id
+        rows = self._by_content(self.plain["train_dataset"])
+        short, long_prompt, exact = self.cases
+
+        ids = list(rows[_key(short)]["input_ids"])
+        self.assertLess(len(ids), CUTOFF)
+        self.assertEqual(ids[-1], eos)
+
+        ids = list(rows[_key(long_prompt)]["input_ids"])
+        self.assertGreater(len(self.tokenizer(finetune.generate_prompt(long_prompt))["input_ids"]), CUTOFF)
+        self.assertEqual(len(ids), CUTOFF)
+        self.assertNotEqual(ids[-1], eos)
+
+        ids = list(rows[_key(exact)]["input_ids"])
+        self.assertEqual(len(self.tokenizer(finetune.generate_prompt(exact))["input_ids"]), CUTOFF - 1)
+        self.assertEqual(len(ids), CUTOFF)
+        self.assertEqual(ids[-1], eos)
+
+    def test_prompt_template_matches_finetune(self):
+        for point in self.data:
+            self.assertEqual(finetune.generate_prompt(point), generate_prompt(point))
+
+    def test_training_collator_does_not_mask_labels(self):
+        collator = self.plain["data_collator"]
+        self.assertIsInstance(collator, DataCollatorForSeq2Seq)
+        self.assertEqual(collator.tokenizer.pad_token_id, 0)
+        self.assertEqual(collator.tokenizer.padding_side, "left")
+        batch = collator(self._case_features(self.plain["train_dataset"]))
+        expected = torch.where(
+            batch["attention_mask"] == 1, batch["input_ids"], torch.full_like(batch["input_ids"], -100)
+        )
+        self.assertTrue(torch.equal(batch["labels"], expected))
+
+    def test_calibration_collator_masks_only_first_real_label(self):
+        train_batch = self.plain["data_collator"](self._case_features(self.plain["train_dataset"]))
+        cal_batch = self._calibration_collator()(
+            encode_calibration_examples(self.tokenizer, self.cases, max_length=CUTOFF)
+        )
+        self.assertTrue(torch.equal(cal_batch["input_ids"], train_batch["input_ids"]))
+        self.assertTrue(torch.equal(cal_batch["attention_mask"], train_batch["attention_mask"]))
+
+        expected = train_batch["labels"].clone()
+        first = (train_batch["attention_mask"] != 0).long().argmax(dim=1)
+        expected[torch.arange(expected.shape[0]), first] = -100
+        self.assertTrue(torch.equal(cal_batch["labels"], expected))
+        self.assertEqual(count_labels(cal_batch["labels"]), count_shifted(cal_batch["labels"]))
+
+    def test_l_intended_train_run_h01_ocfda_path(self):
+        supports = canonical_support(
+            {str(layer): {p: list(range(57)) for p in OCFDA_PROJECTIONS} for layer in range(2)},
+            num_layers=2,
+            hidden_size=16,
+            intermediate_size=64,
+            k=57,
+            geometry="aligned",
+        )["supports"]
+        manifest = Path(self.tmp.name) / "manifest.json"
+        manifest.write_text(json.dumps({
+            "protocol": "B1-OCFDA",
+            "model": str(self.model_dir),
+            "model_revision": "",
+            "tokenizer_revision": "",
+        }))
+        captured = self._run_train(
+            adapter_name="ocfda",
+            l_intended=True,
+            supports=supports,
+            ocfda_k=57,
+            ocfda_geometry="aligned",
+            support_seed=None,
+            artifact_manifest_path=str(manifest),
+            optimizer_name="adamw",
+            protocol="H01-GSELECT",
+        )
+        self._check_masking_collator(captured)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -73,6 +73,48 @@ class TinyCausal(torch.nn.Module):
         return SimpleNamespace(logits=logits, loss=loss)
 
 
+class WrapperModel(torch.nn.Module):
+    """Delegates to a TinyCausal; subclasses change the forward contract."""
+
+    def __init__(self, inner):
+        super().__init__()
+        self.inner = inner
+        self.model = inner.model
+        self.config = inner.config
+
+    def get_input_embeddings(self):
+        return self.inner.embed
+
+
+class NoItemsKwargModel(WrapperModel):
+    def forward(self, input_ids, attention_mask=None, labels=None, num_items_in_batch=None):
+        if num_items_in_batch is not None:
+            raise TypeError("num_items_in_batch not supported")
+        return self.inner(input_ids, attention_mask=attention_mask, labels=labels)
+
+
+class BackwardTypeErrorModel(WrapperModel):
+    """Raises TypeError once, during backward, after earlier layers accumulated."""
+
+    def __init__(self, inner):
+        super().__init__(inner)
+        self.armed = True
+        inner.layers[0].register_forward_hook(self._arm_backward_error)
+
+    def _arm_backward_error(self, module, inputs, output):
+        def boom(grad):
+            if self.armed:
+                self.armed = False
+                raise TypeError("backward failure")
+        output.register_hook(boom)
+
+    def forward(self, input_ids, attention_mask=None, labels=None, num_items_in_batch=None):
+        return self.inner(
+            input_ids, attention_mask=attention_mask, labels=labels,
+            num_items_in_batch=num_items_in_batch,
+        )
+
+
 def make_batch(input_ids):
     mask = (input_ids != 0).long()
     labels = input_ids.clone()
@@ -175,6 +217,50 @@ class H01ScorerTests(unittest.TestCase):
         self.assertEqual(payload["supports"]["0"]["gate_proj"], [0, 1])
         self.assertEqual(payload["supports"]["1"]["gate_proj"], [0, 1])
         self.assertEqual(payload["supports"]["0"]["up_proj"], [0, 1])
+
+    def test_select_supports_rejects_non_finite(self):
+        for bad in (float("nan"), float("inf")):
+            with self.subTest(bad=bad):
+                scores = torch.tensor(
+                    [
+                        [3.0, 2.0, 1.0, 0.0, 0.0, 0.0],
+                        [5.0, 4.0, 3.0, 2.0, 1.0, 0.0],
+                    ]
+                )
+                scores[1, 2] = bad
+                with self.assertRaisesRegex(ValueError, "non-finite"):
+                    select_supports(
+                        scores, num_layers=2, hidden_size=4, intermediate_size=6, k=2
+                    )
+
+    def test_score_batches_rejects_non_finite_scores(self):
+        with torch.no_grad():
+            self.model.layers[0].mlp.gate_proj.weight[0, 0] = float("inf")
+        with self.assertRaisesRegex(RuntimeError, "non-finite"):
+            score_batches(
+                self.model, self.batches, num_layers=2, hidden_size=4,
+                intermediate_size=6, normalization="manual",
+            )
+
+    def test_type_error_in_forward_uses_fallback_once_per_batch(self):
+        fallback = score_batches(
+            NoItemsKwargModel(self.model), self.batches, num_layers=2, hidden_size=4,
+            intermediate_size=6, normalization="num_items_in_batch",
+        )
+        manual = score_batches(
+            self.model, self.batches, num_layers=2, hidden_size=4,
+            intermediate_size=6, normalization="manual",
+        )
+        self.assertTrue(fallback.fallback_used)
+        self.assertTrue(torch.allclose(fallback.scores, manual.scores, atol=1e-6))
+
+    def test_type_error_in_backward_is_not_swallowed(self):
+        with self.assertRaises(TypeError):
+            score_batches(
+                BackwardTypeErrorModel(self.model), self.batches, num_layers=2,
+                hidden_size=4, intermediate_size=6,
+                normalization="num_items_in_batch",
+            )
 
     def test_artifacts_hashes(self):
         result = score_batches(

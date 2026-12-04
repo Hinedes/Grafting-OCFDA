@@ -146,6 +146,8 @@ def score_batches(
             attention_mask = batch["attention_mask"].to(device)
             labels = batch["labels"].to(device)
             model.zero_grad(set_to_none=True)
+            # Only the forward is guarded: a TypeError from backward must not
+            # trigger a second backward into the already-accumulated `acc`.
             if normalization == "num_items_in_batch":
                 try:
                     output = model(
@@ -154,9 +156,7 @@ def score_batches(
                         labels=labels,
                         num_items_in_batch=total_tokens,
                     )
-                    if not output.loss.requires_grad:
-                        raise RuntimeError("scorer loss does not require grad")
-                    output.loss.backward()
+                    scale = 1.0
                 except TypeError:
                     fallback_used = True
                     output = model(
@@ -167,7 +167,7 @@ def score_batches(
                     shifted = count_shifted(labels)
                     if shifted <= 0:
                         raise RuntimeError("batch has no shifted labels")
-                    (output.loss * (shifted / total_tokens)).backward()
+                    scale = shifted / total_tokens
             else:
                 output = model(
                     input_ids=input_ids,
@@ -177,9 +177,12 @@ def score_batches(
                 shifted = count_shifted(labels)
                 if shifted <= 0:
                     raise RuntimeError("batch has no shifted labels")
-                (output.loss * (shifted / total_tokens)).backward()
+                scale = shifted / total_tokens
             if not torch.isfinite(output.loss):
                 raise RuntimeError("non-finite scorer loss")
+            if not output.loss.requires_grad:
+                raise RuntimeError("scorer loss does not require grad")
+            (output.loss * scale).backward()
     finally:
         embedding_handle.remove()
         for handle in forward_handles:
@@ -195,6 +198,8 @@ def score_batches(
         up_norm = acc[(layer, "up_proj")].pow(2).sum(dim=1)
         down_norm = acc[(layer, "down_proj")].pow(2).sum(dim=0)
         scores[layer] = (gate_norm + up_norm + down_norm).sqrt().detach().cpu()
+    if not torch.isfinite(scores).all():
+        raise RuntimeError("non-finite H01 scores")
     return ScoreResult(
         scores=scores, total_tokens=total_tokens, fallback_used=fallback_used
     )
@@ -217,6 +222,8 @@ def select_supports(
         raise ValueError(
             f"scores shape {tuple(scores.shape)} != {(num_layers, intermediate_size)}"
         )
+    if not torch.isfinite(scores).all():
+        raise ValueError("H01 scores contain non-finite values; refusing to rank supports")
     if not 0 < k <= intermediate_size:
         raise ValueError(f"k must be in (0, {intermediate_size}], got {k}")
     scores_cpu = scores.detach().to("cpu")
