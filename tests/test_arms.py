@@ -14,7 +14,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 import fine_tuning.train.finetune as finetune  # noqa: E402
-import tests.test_scorer_ocfda_coupling as C  # noqa: E402
+import tests.test_importance_scorer_ocfda as C  # noqa: E402
 from fine_tuning.selection import arms
 from fine_tuning.selection import train_arm
 from fine_tuning.selection.objective import count_labels  # noqa: E402

@@ -16,7 +16,7 @@ from transformers import LlamaConfig
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-import tests.test_scorer_ocfda_coupling as C  # noqa: E402
+import tests.test_importance_scorer_ocfda as C  # noqa: E402
 from fine_tuning.selection import gate0
 from fine_tuning.selection import arms, calibration, finite_difference
 from fine_tuning.selection.objective import count_labels  # noqa: E402
@@ -360,7 +360,7 @@ class FiniteDifferenceReference(unittest.TestCase):
         self.assertLess(est["total_gib"], 14.0)
 
 
-from tests.test_calibration_encoding import SNAPSHOT  # noqa: E402
+from tests.test_objective_encoding import SNAPSHOT  # noqa: E402
 
 
 @unittest.skipUnless(SNAPSHOT is not None, "Llama-3.2-1B tokenizer not in local HF cache")

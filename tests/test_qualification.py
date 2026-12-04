@@ -47,7 +47,7 @@ def new_checkpoint(arm="importance", unit="subset_0", split=SPLIT, custody_split
 
 
 def historical():
-    """The shape _validate_h01_metadata admits today (tests/test_support_paths): no split, seed, custody or TF32 record."""
+    """The shape _validate_h01_metadata admits today (tests/test_train_support_paths): no split, seed, custody or TF32 record."""
     return dict(base("importance"), gselect_arm="importance", determinism={"deterministic_algorithms": True},
                 support_provenance={"arm": "importance", "support_sha256": "a" * 64})
 
