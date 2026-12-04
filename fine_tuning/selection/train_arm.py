@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import argparse
 
-from fine_tuning.protocol.b1_constants import H01_VAL_SET_SIZE, H01_VAL_SPLIT_SEED
+from fine_tuning.selection.constants import H01_VAL_SET_SIZE, H01_VAL_SPLIT_SEED
 from fine_tuning.train.finetune import train
 from fine_tuning.selection.arms import ARMS, load_support_with_provenance, method_name
 

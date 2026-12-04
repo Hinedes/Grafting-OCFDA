@@ -6,8 +6,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from fine_tuning.protocol import b1_constants
-from fine_tuning.selection import arm_checkpoint_admission, arms, calibration
+from fine_tuning.selection import arm_checkpoint_admission, arms, calibration, constants
 from fine_tuning.selection import train_arm
 from fine_tuning.train import checkpoints
 
@@ -33,7 +32,7 @@ class ValidationSplit(unittest.TestCase):
         self.assertEqual((seen["val_set_size"], seen["val_split_seed"]),
                          (calibration.VAL_SET_SIZE, calibration.VAL_SPLIT_SEED))
         self.assertEqual((calibration.VAL_SET_SIZE, calibration.VAL_SPLIT_SEED),
-                         (b1_constants.H01_VAL_SET_SIZE, b1_constants.H01_VAL_SPLIT_SEED))
+                         (constants.H01_VAL_SET_SIZE, constants.H01_VAL_SPLIT_SEED))
 
 
 class CheckpointProvenance(unittest.TestCase):

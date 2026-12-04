@@ -1,6 +1,7 @@
 """Training-time requirements that belong to declared scientific protocols (B1-OCFDA, H01-GSELECT), not to the general training mechanism."""
 
-from .b1_constants import B1_OCFDA_K, B1_PROTOCOL, H01_PROTOCOL
+from ..selection.constants import H01_PROTOCOL
+from .b1_constants import B1_OCFDA_K, B1_PROTOCOL
 
 OCFDA_PROTOCOLS = (B1_PROTOCOL, H01_PROTOCOL)
 

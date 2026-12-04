@@ -18,10 +18,10 @@ from dense_plus_sparse_linear_plus_lora import get_dense_plus_sparse_plus_lora_m
 from ..graft.graft_artifact import load_graft
 from ..graft.ocfda import get_ocfda_model
 from ..selection.arm_checkpoint_admission import _validate_h01_metadata, _verify_h01_support_hash
+from ..selection.constants import H01_PROTOCOL
 from ..protocol.b1_checkpoint_admission import _validate_b1_host_metadata, _validate_b1_provenance
 from ..protocol.b1_constants import (
     B1_PROTOCOL,
-    H01_PROTOCOL,
     B1_OCFDA_K,
     B1_OCFDA_SUPPORT_SEEDS,
     B1_OCFDA_TRAINING_SEEDS,

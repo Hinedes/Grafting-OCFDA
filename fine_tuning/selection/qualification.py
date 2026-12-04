@@ -30,7 +30,8 @@ import json
 import os
 from typing import Any, Mapping, Sequence
 
-from ..protocol.b1_constants import B1_OCFDA_K, H01_PROTOCOL, H01_VAL_SET_SIZE, H01_VAL_SPLIT_SEED
+from ..protocol.b1_constants import B1_OCFDA_K
+from .constants import H01_PROTOCOL, H01_VAL_SET_SIZE, H01_VAL_SPLIT_SEED
 
 METADATA_NAME = "supertuning_config.json"  # fine_tuning.train.checkpoints.METADATA_NAME
 

@@ -23,7 +23,7 @@ import random
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from ..protocol.b1_constants import H01_VAL_SET_SIZE, H01_VAL_SPLIT_SEED
+from .constants import H01_VAL_SET_SIZE, H01_VAL_SPLIT_SEED
 from ..protocol.data_integrity import DEFAULT_DATASET_DIR, DEFAULT_TRAIN_DATA, audit_overlap, normalize_instruction
 
 CALIBRATION_FORMAT = "h01-calibration-v1"
