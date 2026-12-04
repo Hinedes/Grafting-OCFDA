@@ -61,7 +61,8 @@ def main() -> None:
     if args.arm != "random" and not args.calibration_manifest:
         parser.error(f"--arm {args.arm} requires --calibration-manifest")
     payload, provenance = load_support_with_provenance(args.arm, args.support_json, args.support_manifest,
-                                                       args.calibration_manifest or None)
+                                                       args.calibration_manifest or None,
+                                                       split=(args.val_set_size, args.val_split_seed))
     train(
         base_model=args.model,
         data_path=args.train_data,

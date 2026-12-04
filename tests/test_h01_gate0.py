@@ -114,6 +114,38 @@ class CalibrationCustody(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not train\\(\\)'s split"):
             h01_calibration.materialize(forged, "subset_2")
 
+    def test_materialize_reestablishes_the_heldout_guarantee(self):
+        """O1c: the held-out check build_manifest made is made again where the calibration records are used."""
+        bench = Path(self.tmp.name) / "bench"
+        (bench / "bench0").mkdir(parents=True)
+        (bench / "bench0" / "test.json").write_text(json.dumps([{"instruction": "an item training does not hold"}]))
+        clean = h01_calibration.build_manifest(dataset_dir=str(bench))
+        self.assertEqual(clean["heldout_benchmarks"]["records"], {"bench0": 1})
+        source = json.loads(Path(h01_calibration.DEFAULT_TRAIN_DATA).read_text())
+        unit = clean["units"]["subset_0"]
+        self.assertEqual(h01_calibration.materialize(clean, "subset_0"), [source[i] for i in unit])
+        grown = Path(self.tmp.name) / "grown"
+        (grown / "bench0").mkdir(parents=True)
+        (grown / "bench0" / "test.json").write_text(json.dumps([{"instruction": "an item training does not hold"},
+                                                                {"instruction": "one more held-out item"}]))
+        with self.assertRaisesRegex(ValueError, "held-out benchmarks differ"):
+            h01_calibration.materialize(clean, "subset_0", heldout_dataset_dir=str(grown))
+        # ``audit_overlap`` files a benchmark item that duplicates a source item as overlap, never as held-out, so a
+        # genuine directory cannot put a calibration item in the held-out set: the refusal is driven through the
+        # mechanism, with the recorded counts kept, which is the only state the count check lets through.
+        poisoned = source[unit[0]]["instruction"]
+        real = h01_calibration.audit_overlap
+
+        def heldout_holding_a_calibration_item(train_data, dataset_dir):
+            report, heldout = real(train_data, dataset_dir)
+            name = sorted(heldout)[0]
+            return report, {name: [{"instruction": poisoned}] + heldout[name][1:]}
+
+        with mock.patch.object(h01_calibration, "audit_overlap", heldout_holding_a_calibration_item):
+            with self.assertRaisesRegex(ValueError, "overlap the held-out benchmarks: \\[%d" % unit[0]):
+                h01_calibration.materialize(clean, "subset_0")
+            self.assertEqual(len(h01_calibration.materialize(clean, "subset_1")), 170)  # another unit is unaffected
+
     def test_another_declared_split_has_its_own_custody(self):
         """D3: a protocol declaring another split gets a pool that excludes that split, recorded as such."""
         other = h01_calibration.build_manifest(val_set_size=200, val_split_seed=7)

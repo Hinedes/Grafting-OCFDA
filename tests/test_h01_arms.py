@@ -149,6 +149,28 @@ class ArmIdentity(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 h01_train.main()
 
+    def test_h01_train_passes_its_declared_split_to_admission(self):
+        """O1c: the split the CLI hands train() is the split custody is asked to admit at load."""
+        from fine_tuning.selection import h01_calibration as cal
+
+        h01_arms.write_random_support(self.dir / "r", 7001, **SHAPE, k=C.K)
+        seen = {}
+
+        def load(arm, support_json, support_manifest, calibration_manifest=None, split=None):
+            seen.update(split=split, calibration_manifest=calibration_manifest)
+            return {"supports": {}, "geometry": "aligned", "k": C.K}, {"arm": arm}
+
+        base = ["h01_train", "--model", "m", "--train-data", "d.json", "--artifact-manifest", "a.json",
+                "--support-json", str(self.dir / "r" / "support.json"), "--support-manifest",
+                str(self.dir / "r" / "manifest.json"), "--arm", "random", "--output-dir", str(self.dir), "--seed", "1"]
+        for extra, want in (([], (cal.H01_VAL_SET_SIZE, cal.H01_VAL_SPLIT_SEED)),
+                            (["--val-set-size", "200", "--val-split-seed", "7"], (200, 7))):
+            with self.subTest(extra=extra), mock.patch.object(h01_train, "load_support_with_provenance", load), \
+                    mock.patch.object(h01_train, "train", lambda **k: None), mock.patch.object(sys, "argv", base + extra):
+                h01_train.main()
+            self.assertEqual(seen["split"], want)
+            self.assertIsNone(seen["calibration_manifest"])  # the random arm declares no calibration manifest
+
 
 def scored_record(payload, unit="subset_0", validation=None, source_sha256="s" * 64):
     """A complete, custody-verified importance record (as h01_train builds it) for train()-side tests."""
@@ -210,6 +232,42 @@ class CalibrationCustodyOfScoredSupports(unittest.TestCase):
             h01_arms.verify_calibration_custody(self.record("pool", unit_sha256="0" * 64), self.path)
         with self.assertRaisesRegex(ValueError, "not the calibration manifest"):
             h01_arms.verify_calibration_custody(self.record("pool", manifest_sha256="0" * 64), self.path)
+
+    def test_the_declared_split_reaches_manifest_admission(self):
+        """O1c: admission checks the split the caller declares; ``None`` reads without a declaration, as before."""
+        self.assertIs(h01_arms.verify_calibration_custody(self.record("pool"), self.path,
+                                                          split=(120, 42))["custody_verified"], True)
+        self.assertEqual(h01_arms.verify_calibration_custody(self.record("pool"), self.path, split=(120, 42)),
+                         h01_arms.verify_calibration_custody(self.record("pool"), self.path))
+        self.assertEqual(h01_arms.verify_calibration_custody(self.record("pool"), self.path, split=None),
+                         h01_arms.verify_calibration_custody(self.record("pool"), self.path))
+        other = self.cal.build_manifest(val_set_size=200, val_split_seed=7)
+        other_path = Path(self.tmp.name) / "calibration_200_7.json"
+        digest = self.cal.write_manifest(other_path, other)
+        record = self.record("pool", manifest_sha256=digest, unit_sha256=other["unit_sha256"]["pool"])
+        self.assertIs(h01_arms.verify_calibration_custody(record, other_path, split=(200, 7))["custody_verified"], True)
+        with self.assertRaisesRegex(ValueError, "declared split is 120/42"):
+            h01_arms.verify_calibration_custody(record, other_path, split=(120, 42))
+        self.assertIs(h01_arms.verify_calibration_custody(record, other_path)["custody_verified"], True)
+
+    def test_load_support_with_provenance_passes_the_declared_split(self):
+        from fine_tuning.selection.h01_scorer import select_supports, write_scoring_artifacts
+
+        scores = torch.arange(C.LAYERS * C.INTERMEDIATE, dtype=torch.float32).reshape(C.LAYERS, C.INTERMEDIATE) % 7
+        unit = "subset_0"
+        meta = {"selection": "top", "calibration": {"manifest_sha256": self.digest, "unit": unit,
+                                                    "unit_sha256": self.manifest["unit_sha256"][unit]}}
+        out = Path(self.tmp.name) / "scored_split"
+        write_scoring_artifacts(out, scores, select_supports(scores, k=C.K, **SHAPE), metadata=meta)
+
+        def load(split=None):
+            return h01_arms.load_support_with_provenance("importance", out / "support.json", out / "manifest.json",
+                                                         self.path, split=split)
+
+        self.assertIs(load((120, 42))[1]["custody_verified"], True)
+        self.assertIs(load()[1]["custody_verified"], True)
+        with self.assertRaisesRegex(ValueError, "declared split is 200/7"):
+            load((200, 7))
 
 
 class TrainingDeterminismAndArmValidation(unittest.TestCase):

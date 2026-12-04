@@ -117,17 +117,19 @@ def _verify_scored_support(arm: str, payload: Mapping[str, Any], manifest: Mappi
 CUSTODY_KEYS = ("manifest_sha256", "unit", "unit_sha256", "validation", "source_sha256")
 
 
-def verify_calibration_custody(record: Mapping[str, Any], calibration_manifest: str | Path) -> dict[str, Any]:
+def verify_calibration_custody(record: Mapping[str, Any], calibration_manifest: str | Path,
+                               split: tuple[int, int] | None = None) -> dict[str, Any]:
     """Bind a scored record to the calibration manifest its scores came from.
 
     Any unit the manifest custodies is structurally valid here: the pool, a subset, the diagnostic set, an n-curve draw.
     Which units an experiment may use is the experiment's declaration (PROTOCOL), not SELECT's. The reserve is never
-    materialized, so no support can come from it. Adds the unit's custody and the split the pool excludes."""
+    materialized, so no support can come from it. Adds the unit's custody and the split the pool excludes. ``split``
+    = (size, seed), when given, is the split the caller's protocol declares and the manifest must record."""
 
     from .h01_calibration import manifest_sha256, manifest_split, read_manifest
 
     calibration = dict(record.get("calibration") or {})
-    manifest = read_manifest(calibration_manifest)
+    manifest = read_manifest(calibration_manifest, split=split)
     if manifest_sha256(manifest) != calibration.get("manifest_sha256"):
         raise ValueError(f"{calibration_manifest} is not the calibration manifest the scores were taken from")
     unit = calibration.get("unit")
@@ -158,9 +160,10 @@ def check_record(arm: str, record: Any) -> None:
 
 
 def load_support_with_provenance(arm: str, support_json: str | Path, support_manifest: str | Path,
-                                 calibration_manifest: str | Path | None = None) -> tuple[dict, dict]:
+                                 calibration_manifest: str | Path | None = None,
+                                 split: tuple[int, int] | None = None) -> tuple[dict, dict]:
     """The file path h01_train uses. A scored arm's scores.pt (written beside its manifest by h01_score) is verified,
-    and with ``calibration_manifest`` so is its calibration custody."""
+    and with ``calibration_manifest`` so is its calibration custody (``split``: the split the caller declares)."""
 
     payload = read_support(support_json)
     manifest = json.loads(Path(support_manifest).read_text(encoding="utf-8"))
@@ -169,7 +172,7 @@ def load_support_with_provenance(arm: str, support_json: str | Path, support_man
         raise ValueError(f"the {arm} arm requires the scores file {scores} named by its scoring manifest")
     record = support_provenance(arm, payload, manifest, scores=scores)
     if arm != "random" and calibration_manifest is not None:
-        record = verify_calibration_custody(record, calibration_manifest)
+        record = verify_calibration_custody(record, calibration_manifest, split=split)
     return payload, record
 
 

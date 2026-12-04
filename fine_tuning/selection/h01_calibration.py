@@ -4,7 +4,8 @@ An item is identified by its index in the Math17K JSON list and the SHA-256 of i
 drawn from the training side of ``finetune.train()``'s own validation split (the 120 validation records are excluded
 exactly as training excludes them) and is checked against the decontaminated held-out benchmarks. Every unit (pool,
 six selection subsets, diagnostic set, reserve, n-curve draws, finite-difference probe batch) is persisted as item IDs
-with per-item and per-unit hashes; ``materialize`` re-verifies the source file and every item before returning records.
+with per-item and per-unit hashes; ``materialize`` re-verifies the source file, the held-out benchmarks and every item
+before returning records.
 
 Partition arithmetic: the 1,536 pool is a 1,024-item selection side plus the 512-item diagnostic set. Six equal
 disjoint selection subsets take floor(1024 / 6) = 170 items each (1,020), so 1024 mod 6 = 4 items remain. They are the
@@ -214,8 +215,12 @@ def read_manifest(path: str | Path, split: tuple[int, int] | None = None) -> dic
     return manifest
 
 
-def materialize(manifest: Mapping[str, Any], unit: str, train_data: str | None = None) -> list[dict]:
-    """Records of ``unit`` in unit order, after verifying the source file and every item hash."""
+def materialize(manifest: Mapping[str, Any], unit: str, train_data: str | None = None,
+                heldout_dataset_dir: str | None = None) -> list[dict]:
+    """Records of ``unit`` in unit order, after verifying the source file, the held-out benchmarks and every item hash.
+
+    ``heldout_dataset_dir`` overrides the recorded benchmark directory (for tests); the defaults are the recorded ones.
+    """
 
     if unit not in manifest["units"]:
         raise KeyError(f"unknown calibration unit {unit!r}")
@@ -229,6 +234,15 @@ def materialize(manifest: Mapping[str, Any], unit: str, train_data: str | None =
     if finetune_validation_indices(str(source), recorded["size"], recorded["split_seed"]) != sorted(recorded["indices"]):
         raise ValueError("recorded validation indices are not train()'s split of the verified source")
     records = json.loads(raw)
+    heldout_benchmarks = manifest["heldout_benchmarks"]
+    _, heldout = audit_overlap(str(source), heldout_dataset_dir or heldout_benchmarks["dataset_dir"])
+    if {name: len(rs) for name, rs in heldout.items()} != heldout_benchmarks["records"]:
+        raise ValueError("held-out benchmarks differ from the ones the calibration manifest was built against")
+    heldout_instructions = {normalize_instruction(r.get("instruction", "")) for rs in heldout.values() for r in rs}
+    overlap = [i for i in manifest["units"][unit]
+               if normalize_instruction(records[i].get("instruction", "")) in heldout_instructions]
+    if overlap:
+        raise ValueError(f"calibration items overlap the held-out benchmarks: {overlap[:5]}")
     out = []
     for i in manifest["units"][unit]:
         if record_sha256(records[i]) != manifest["items"][str(i)]:
