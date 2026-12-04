@@ -44,6 +44,7 @@ from ..selection.h01_arms import ARMS as GSELECT_ARMS, check_record as check_gse
 from ..selection.h01_calibration import split_identity, split_indices
 from ..protocol.h01_admission import missing_required as h01_missing_required
 from ..protocol.h01_objective import LIntendedCollator
+from ..protocol.training_contracts import check_manifest_pin, check_ocfda_request
 from ..graft.h01_support import canonical_support, support_sha256
 
 from ..comparators.baselines import SIFT
@@ -163,7 +164,7 @@ def train(
         # H01 opt-in params (defaults preserve the historical B1 path)
         supports: Optional[Mapping[str, Mapping[str, Iterable[int]]]] = None,
         l_intended: bool = False,
-        protocol: str = "B1-OCFDA",
+        protocol: Optional[str] = "B1-OCFDA",
         use_liger_loss: bool = False,
         liger_chunk_mem_const: int = 8,
         ocfda_fast_path: bool = False,
@@ -177,7 +178,7 @@ def train(
         raise ValueError(f"Unsupported adapter_name={adapter_name!r}. Choose one of: {supported}.")
     if supports is not None and adapter_name != "ocfda":
         raise ValueError("explicit supports are only supported for adapter_name='ocfda'")
-    if protocol not in {"B1-OCFDA", "H01-GSELECT"}:
+    if protocol not in {None, "B1-OCFDA", "H01-GSELECT"}:
         raise ValueError(f"unknown protocol {protocol!r}")
     if protocol == "H01-GSELECT":
         if adapter_name != "ocfda":
@@ -210,12 +211,13 @@ def train(
     determinism = _h01_determinism() if protocol == "H01-GSELECT" else None
     if adapter_name == "ocfda":
         target_modules = list(OCFDA_PROJECTIONS)
-        if not artifact_manifest_path:
-            raise ValueError("B1 OCFDA requires an artifact manifest")
-        if optimizer_name.lower() != "adamw" or weight_decay != 0.0:
-            raise ValueError("B1 OCFDA fixes AdamW with zero weight decay")
-        if ocfda_k != 57:
-            raise ValueError("B1 OCFDA fixes k=57")
+        check_ocfda_request(
+            protocol,
+            artifact_manifest_path=artifact_manifest_path,
+            optimizer_name=optimizer_name,
+            weight_decay=weight_decay,
+            ocfda_k=ocfda_k,
+        )
     if use_liger_loss:
         if loss_head not in ("eager", "liger"):
             raise ValueError(f"use_liger_loss=True conflicts with loss_head={loss_head!r}")
@@ -314,16 +316,14 @@ def train(
             manifest_bytes = manifest_file.read()
         artifact_manifest = json.loads(manifest_bytes)
         artifact_manifest_sha256 = sha256(manifest_bytes).hexdigest()
-    if adapter_name == "ocfda" and (
-        artifact_manifest is None or artifact_manifest.get("protocol") != "B1-OCFDA"
-    ):
-        raise ValueError("B1 OCFDA requires a B1 artifact manifest")
-    if adapter_name == "ocfda" and (
-        artifact_manifest.get("model") != base_model
-        or artifact_manifest.get("model_revision") != model_revision
-        or artifact_manifest.get("tokenizer_revision") != (tokenizer_revision or model_revision)
-    ):
-        raise ValueError("B1 OCFDA training arguments do not match the artifact manifest model pin")
+    if adapter_name == "ocfda":
+        check_manifest_pin(
+            protocol,
+            artifact_manifest,
+            base_model=base_model,
+            model_revision=model_revision,
+            tokenizer_revision=tokenizer_revision,
+        )
     gradient_accumulation_steps = batch_size // micro_batch_size
 
     device_map = "auto"
