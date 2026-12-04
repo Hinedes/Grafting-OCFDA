@@ -15,11 +15,13 @@ import time
 from typing import Any, Iterable, Mapping, Optional
 
 import torch
-from transformers import AutoModelForCausalLM, AutoTokenizer
+from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
 from ..foundation.hosts import TRUST_REMOTE_CODE
 
+from ..foundation.devices import resolve_device
 from ..graft.graft_artifact import save_graft
-from ..graft.ocfda import get_ocfda_model
+from ..graft.ocfda import establish_graft, graft_ownership_report
+from ..gperf.training import causal_lm_loss, loss_head_report, resolve_loss_head, stats_snapshot
 
 
 def format_prompt_prefix(example: Mapping[str, Any]) -> str:
@@ -38,13 +40,25 @@ def format_prompt(example: Mapping[str, Any]) -> str:
     return format_prompt_prefix(example) + str(example.get("output", "")).strip()
 
 
-def _resolve_device(device: Optional[str]) -> torch.device:
-    if device is None or device == "auto":
-        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    resolved = torch.device(device)
-    if resolved.type == "cuda" and not torch.cuda.is_available():
-        raise RuntimeError("CUDA was requested but torch.cuda.is_available() is false")
-    return resolved
+def estimate_host_parameters(config: Any) -> Optional[int]:
+    """Parameter count of a dense SwiGLU causal LM from its config (embeddings, attention, MLP, head), or None."""
+
+    try:
+        h, i, n = int(config.hidden_size), int(config.intermediate_size), int(config.num_hidden_layers)
+        v = int(config.vocab_size)
+        heads = int(config.num_attention_heads)
+        kv = int(getattr(config, "num_key_value_heads", None) or heads)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    head_dim = int(getattr(config, "head_dim", None) or h // heads)
+    attention = h * heads * head_dim * 2 + h * kv * head_dim * 2
+    tied = bool(getattr(config, "tie_word_embeddings", False))
+    return n * (attention + 3 * h * i + 2 * h) + v * h * (1 if tied else 2) + h
+
+
+def _resolve_device(device: Optional[str], host_parameters: Optional[int] = None) -> tuple[torch.device, dict]:
+    decision = resolve_device(device, host_parameters)
+    return torch.device(decision["device"]), decision
 
 
 def _resolve_dtype(dtype: str, device: torch.device) -> torch.dtype:
@@ -156,6 +170,8 @@ def train_graft(
     local_files_only: bool = False,
     model: Optional[torch.nn.Module] = None,
     tokenizer: Optional[Any] = None,
+    loss_head: Optional[str] = None,
+    resolution: Optional[Mapping[str, Any]] = None,
 ) -> dict[str, Any]:
     """Train a standalone Graft and write a format-v2 artifact.
 
@@ -163,6 +179,11 @@ def train_graft(
     supports are generated deterministically.  The returned dict includes the
     trained ``model`` and ``tokenizer`` for a caller that needs reference
     logits; the CLI strips them from its JSON summary.
+
+    Connections: FD decides the device (``foundation.devices``), GRAFT constructs the Graft and proves its ownership
+    (``establish_graft`` / ``graft_ownership_report``), G-PERF executes the loss (``gperf.training``; the default
+    "auto" head runs the exact chunked head inside its validated envelope and the eager reference elsewhere, and
+    the record says which ran). ``resolution`` is the request's resolved-choice record, stored with the artifact.
     """
 
     if steps <= 0:
@@ -174,7 +195,13 @@ def train_graft(
     if loss_on not in {"response", "all"}:
         raise ValueError("loss_on must be 'response' or 'all'")
 
-    resolved_device = _resolve_device(device)
+    loss_head = resolve_loss_head(loss_head)
+    if model is not None:
+        host_parameters = sum(parameter.numel() for parameter in model.parameters())
+    else:
+        host_parameters = estimate_host_parameters(AutoConfig.from_pretrained(
+            model_id, revision=revision, trust_remote_code=TRUST_REMOTE_CODE, local_files_only=local_files_only))
+    resolved_device, device_decision = _resolve_device(device, host_parameters)
     resolved_dtype = _resolve_dtype(dtype, resolved_device)
     if resolved_device.type == "cuda":
         torch.cuda.set_per_process_memory_fraction(0.9)
@@ -205,7 +232,7 @@ def train_graft(
         tokenizer.pad_token = tokenizer.eos_token
     tokenizer.padding_side = "right"
 
-    model = get_ocfda_model(
+    model, host_hashes = establish_graft(
         model,
         geometry=geometry,
         support_seed=support_seed,
@@ -216,8 +243,11 @@ def train_graft(
     trainable = [parameter for parameter in model.parameters() if parameter.requires_grad]
     if not trainable:
         raise RuntimeError("The wrapped model has no trainable Graft parameters")
+    initial = {name: parameter.detach().clone() for name, parameter in model.named_parameters()
+               if parameter.requires_grad}
     optimizer = torch.optim.AdamW(trainable, lr=learning_rate, weight_decay=0.0)
     model.train()
+    stats_before = stats_snapshot()
 
     rng = random.Random(seed)
     losses: list[float] = []
@@ -230,8 +260,7 @@ def train_graft(
         labels = labels.to(resolved_device)
 
         optimizer.zero_grad(set_to_none=True)
-        output = model(input_ids=input_ids, attention_mask=attention_mask, labels=labels)
-        loss = output.loss
+        loss = causal_lm_loss(model, input_ids, attention_mask, labels, loss_head=loss_head)
         if not torch.isfinite(loss):
             raise RuntimeError(f"Non-finite training loss at step {_step + 1}: {loss.item()}")
         loss.backward()
@@ -240,6 +269,13 @@ def train_graft(
 
     duration = time.time() - started
     model.eval()
+    acceleration = loss_head_report(loss_head, stats_snapshot() - stats_before, 8,
+                                    {"start_global_step": 0, "end_global_step": int(steps)})
+    ownership = graft_ownership_report(model, optimizer, host_hashes)
+    changed = sum(int(not torch.equal(initial[name], parameter.detach()))
+                  for name, parameter in model.named_parameters() if name in initial)
+    if changed == 0:
+        raise RuntimeError("training finished without changing any Graft parameter")
     host_dtype = next(model.parameters()).dtype
     extra_metadata = {
         "base_model": model_id,
@@ -256,9 +292,21 @@ def train_graft(
             "loss_end": losses[-1],
             "duration_seconds": duration,
             "device": str(resolved_device),
+            "device_decision": device_decision,
             "dtype": str(host_dtype).replace("torch.", ""),
+            "optimizer": {"name": "adamw", "weight_decay": 0.0},
+            "loss_head": acceleration,
+            "graft_parameters_changed": changed,
+            "graft_parameter_tensors": len(initial),
+        },
+        "ocfda_ownership": {
+            "host": {"match": ownership["host"]["match"], "tensor_count": ownership["host"]["tensor_count"]},
+            "detach": {"detached": ownership["detach"]["detached"]},
+            "optimizer": ownership["optimizer"],
         },
     }
+    if resolution is not None:
+        extra_metadata["request"] = dict(resolution)
     manifest = save_graft(model, output_dir, extra_metadata=extra_metadata)
     return {
         "artifact_path": output_dir,
@@ -272,7 +320,12 @@ def train_graft(
         "device": str(resolved_device),
         "dtype": str(host_dtype).replace("torch.", ""),
         "trainable_parameters": sum(parameter.numel() for parameter in trainable),
+        "graft_parameters_changed": changed,
+        "loss_head": acceleration,
+        "device_decision": device_decision,
+        "ocfda_ownership": extra_metadata["ocfda_ownership"],
         "duration_seconds": duration,
         "model": model,
         "tokenizer": tokenizer,
     }
+

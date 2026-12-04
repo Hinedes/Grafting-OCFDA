@@ -105,6 +105,14 @@ def _exact_head():
     return liger_exact
 
 
+def stats_snapshot():
+    """A copy of the loss-head counters; ``loss_head_report`` takes the difference of two snapshots."""
+
+    from collections import Counter
+
+    return Counter(_exact_head().STATS)
+
+
 def source_revision() -> dict:
     """The exact head's source identity, plus the checkout's git state when there is one."""
 

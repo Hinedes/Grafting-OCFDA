@@ -480,3 +480,24 @@ def verify_zero_graft_noop(model: nn.Module) -> None:
             graft_output = wrapper(probe)
         if not torch.equal(host_output, graft_output):
             raise RuntimeError(f"Zero OCFDA delta is not an exact no-op for {wrapper.projection}")
+
+
+def establish_graft(model: nn.Module, **ocfda_kwargs) -> tuple[nn.Module, dict[str, str]]:
+    """GRAFT's construction contract for any training path: hash the pretrained host, attach OCFDA
+    (``get_ocfda_model(**ocfda_kwargs)``), and prove the zero Graft is an exact no-op. Returns the wrapped model and
+    the host hashes that ``graft_ownership_report`` checks after training."""
+
+    host_hashes = host_tensor_hashes(model)
+    model = get_ocfda_model(model, **ocfda_kwargs)
+    verify_zero_graft_noop(model)
+    return model, host_hashes
+
+
+def graft_ownership_report(model: nn.Module, optimizer: torch.optim.Optimizer,
+                           host_hashes: Mapping[str, str]) -> dict[str, object]:
+    """GRAFT's ownership contract after training: host tensors unchanged, the detached Graft reproduces the host,
+    and the optimizer holds only Graft parameters. Raises on any violation."""
+
+    host = verify_host_tensor_hashes(model, host_hashes)
+    return {"host": host, "detach": verify_ocfda_detach(model, host_hashes, host_report=host),
+            "optimizer": verify_optimizer_ownership(optimizer, model)}

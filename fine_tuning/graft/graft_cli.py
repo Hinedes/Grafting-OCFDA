@@ -14,7 +14,7 @@ from transformers import AutoModelForCausalLM
 from .graft_artifact import manifest_torch_dtype, read_graft_manifest
 from .graft_manage import attach_graft, list_grafts
 from ..foundation.hosts import TRUST_REMOTE_CODE
-from ..train.graft_train import train_graft
+from ..train import request as training_request
 
 
 def _summary(path: str, manifest: Mapping[str, Any]) -> dict[str, Any]:
@@ -79,31 +79,29 @@ def _cmd_verify(args: argparse.Namespace) -> int:
 
 
 def _cmd_train(args: argparse.Namespace) -> int:
-    supports = None
-    if args.supports_json:
-        with open(args.supports_json, "r", encoding="utf-8") as handle:
-            supports = json.load(handle)
-    result = train_graft(
-        model_id=args.model,
-        train_data=args.train_data,
-        output_dir=args.output_dir,
-        revision=args.revision,
-        k=args.k,
-        geometry=args.geometry,
-        support_seed=args.support_seed,
-        supports=supports,
-        learning_rate=args.lr,
-        steps=args.steps,
-        batch_size=args.batch_size,
-        seed=args.seed,
-        max_examples=args.max_examples,
-        max_length=args.max_length,
-        loss_on=args.loss_on,
-        dtype=args.dtype,
-        device=args.device,
-        local_files_only=args.local_files_only,
-    )
-    summary = {key: value for key, value in result.items() if key not in {"model", "tokenizer"}}
+    model = args.model_pos or args.model
+    dataset = args.dataset_pos or args.train_data
+    if not model or not dataset:
+        raise ValueError("usage: grafting train MODEL DATASET [options]")
+    if (args.model_pos and args.model and args.model_pos != args.model) or (
+            args.dataset_pos and args.train_data and args.dataset_pos != args.train_data):
+        raise ValueError("MODEL/DATASET given twice with different values")
+    explicit = {
+        "revision": args.revision, "k": args.k, "geometry": args.geometry, "support_seed": args.support_seed,
+        "supports_json": args.supports_json, "learning_rate": args.lr, "steps": args.steps,
+        "batch_size": args.batch_size, "seed": args.seed, "max_examples": args.max_examples,
+        "max_length": args.max_length, "loss_on": args.loss_on, "dtype": args.dtype, "device": args.device,
+        "loss_head": args.loss_head, "output_dir": args.output_dir,
+        "local_files_only": True if args.local_files_only else None,
+    }
+    plan = training_request.resolve_request(model, dataset, **explicit)
+    print(training_request.disclose(plan), file=sys.stderr, flush=True)
+    if args.dry_run:
+        print(json.dumps({k: v for k, v in plan.items() if k != "_execution"}, indent=2, sort_keys=True,
+                         default=str))
+        return 0
+    result = training_request.run_request(plan)
+    summary = {key: value for key, value in result.items() if key not in {"model", "tokenizer", "manifest"}}
     print(json.dumps(summary, indent=2, sort_keys=True, default=str))
     return 0
 
@@ -125,25 +123,31 @@ def main(argv: list[str] | None = None) -> int:
     verify_parser.add_argument("--model", required=True)
     verify_parser.set_defaults(func=_cmd_verify)
 
-    train_parser = subparsers.add_parser("train", help="Train a standalone v2 Graft artifact")
-    train_parser.add_argument("--model", required=True)
+    train_parser = subparsers.add_parser(
+        "train", help="Train a Graft: grafting train MODEL DATASET (everything else is resolved and disclosed)")
+    train_parser.add_argument("model_pos", nargs="?", metavar="MODEL", help="host model: Hugging Face id or directory")
+    train_parser.add_argument("dataset_pos", nargs="?", metavar="DATASET",
+                              help="training records: JSON list file or Hugging Face dataset id")
+    train_parser.add_argument("--model", default=None, help=argparse.SUPPRESS)
+    train_parser.add_argument("--train-data", default=None, help=argparse.SUPPRESS)
     train_parser.add_argument("--revision", default=None)
-    train_parser.add_argument("--k", type=int, default=57)
-    train_parser.add_argument("--geometry", choices=["aligned", "independent"], default="aligned")
+    train_parser.add_argument("--k", type=int, default=None)
+    train_parser.add_argument("--geometry", choices=["aligned", "independent"], default=None)
     train_parser.add_argument("--support-seed", type=int, default=None)
     train_parser.add_argument("--supports-json", default=None)
-    train_parser.add_argument("--train-data", required=True)
-    train_parser.add_argument("--lr", type=float, default=5e-4)
-    train_parser.add_argument("--steps", type=int, default=200)
-    train_parser.add_argument("--batch-size", type=int, default=2)
-    train_parser.add_argument("--seed", type=int, default=0)
-    train_parser.add_argument("--max-examples", type=int, default=256)
-    train_parser.add_argument("--max-length", type=int, default=128)
-    train_parser.add_argument("--loss-on", choices=["response", "all"], default="response")
-    train_parser.add_argument("--dtype", choices=["auto", "bf16", "fp16", "fp32"], default="auto")
-    train_parser.add_argument("--device", default=None)
+    train_parser.add_argument("--lr", type=float, default=None)
+    train_parser.add_argument("--steps", type=int, default=None)
+    train_parser.add_argument("--batch-size", type=int, default=None)
+    train_parser.add_argument("--seed", type=int, default=None)
+    train_parser.add_argument("--max-examples", type=int, default=None)
+    train_parser.add_argument("--max-length", type=int, default=None)
+    train_parser.add_argument("--loss-on", choices=["response", "all"], default=None)
+    train_parser.add_argument("--dtype", choices=["auto", "bf16", "fp16", "fp32"], default=None)
+    train_parser.add_argument("--device", default=None, help="default: a local GPU if present (CPU only by policy)")
+    train_parser.add_argument("--loss-head", choices=["auto", "eager", "exact_chunked"], default=None)
     train_parser.add_argument("--local-files-only", action="store_true")
-    train_parser.add_argument("--output-dir", required=True)
+    train_parser.add_argument("--output-dir", default=None)
+    train_parser.add_argument("--dry-run", action="store_true", help="resolve and disclose without training")
     train_parser.set_defaults(func=_cmd_train)
 
     args = parser.parse_args(argv)
