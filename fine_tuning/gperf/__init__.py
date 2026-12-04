@@ -10,6 +10,7 @@ Each module is one independently tested block with its own contract, state guard
   graft_colwrite    OCFDA gate/up correction with the deterministic scatter_ replaced by an exact column write
   prep_hoist        decision-independent next-step preparation (position ids, causal mask, rotary) before the beam
                     decision
+  training          TRAIN loss heads: exact chunked in the validated envelope, eager outside, Liger on request
 Glue (no optimization of its own):
   process       scoped evaluator-process settings (1 CPU intra-op thread, fill_uninitialized_memory off)
   compat        validated-environment and request checks; anything else takes the reference path
