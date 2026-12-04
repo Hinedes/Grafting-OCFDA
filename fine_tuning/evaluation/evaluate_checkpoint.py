@@ -7,7 +7,8 @@ from contextlib import nullcontext
 import json
 import os
 
-from ..train.checkpoints import B1_PROTOCOL, load_checkpoint
+from ..protocol.b1_constants import B1_PROTOCOL
+from ..train.checkpoints import load_checkpoint
 from .evaluate import eval_model
 
 BENCHMARKS = ("AddSub", "MultiArith", "SingleEq", "gsm8k", "AQuA", "SVAMP")

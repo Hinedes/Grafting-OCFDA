@@ -275,7 +275,7 @@ def test_evaluator_default_is_auto(monkeypatch):
 
 
 def test_resolve_decode_backend(monkeypatch):
-    from fine_tuning.train.checkpoints import B1_PROTOCOL
+    from fine_tuning.protocol.b1_constants import B1_PROTOCOL
     from fine_tuning.evaluation.evaluate_checkpoint import resolve_decode_backend
     from fine_tuning.gperf import compat
 

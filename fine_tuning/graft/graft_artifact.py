@@ -72,7 +72,7 @@ def _support_mismatch(expected: Mapping[str, Mapping[str, list[int]]], actual: M
 
 
 def _strict_b1_constants() -> tuple[str, str, int, set[int], set[int]]:
-    from ..train.checkpoints import (
+    from ..protocol.b1_constants import (
         B1_MODEL_ID,
         B1_MODEL_REVISION,
         B1_OCFDA_K,

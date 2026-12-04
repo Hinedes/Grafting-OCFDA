@@ -19,18 +19,20 @@ from ..foundation.artifacts import sha256_file, sha256_tree
 from ..graft.graft_artifact import load_graft
 from ..graft.h01_support import canonical_support, support_sha256
 from ..graft.ocfda import get_ocfda_model
+from ..protocol.b1_constants import (
+    B1_PROTOCOL,
+    H01_PROTOCOL,
+    B1_MODEL_ID,
+    B1_MODEL_REVISION,
+    B1_SUPERTUNING_COMMIT,
+    B1_TRAIN_BYTES,
+    B1_TRAIN_BLOB_SHA,
+    B1_OCFDA_K,
+    B1_OCFDA_SUPPORT_SEEDS,
+    B1_OCFDA_TRAINING_SEEDS,
+)
 
 METADATA_NAME = "supertuning_config.json"
-B1_PROTOCOL = "B1-OCFDA"
-H01_PROTOCOL = "H01-GSELECT"
-B1_MODEL_ID = "meta-llama/Llama-3.2-1B"
-B1_MODEL_REVISION = "5d853ed7d16ac794afa8f5c9c7f59f4e9c950954"
-B1_SUPERTUNING_COMMIT = "3e961f0bb7ca49417f3804d7a61b24af58fab21d"
-B1_TRAIN_BYTES = 12_098_055
-B1_TRAIN_BLOB_SHA = "e72c024ec9957e8f7e67d2478450ac8851b666a7"
-B1_OCFDA_K = 57
-B1_OCFDA_SUPPORT_SEEDS = {9001, 1001, 1002, 1003}
-B1_OCFDA_TRAINING_SEEDS = {9001, 2001, 2002, 2003}
 
 
 def _validate_b1_provenance(
