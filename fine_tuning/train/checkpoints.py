@@ -199,7 +199,9 @@ def _validate_h01_metadata(metadata: dict[str, Any]) -> None:
         or metadata["determinism"].get("deterministic_algorithms") is not True
         or metadata.get("geometry") != "aligned"
         or metadata.get("target_modules") != ["gate_proj", "up_proj", "down_proj"]
-        or metadata.get("ocfda_k") != B1_OCFDA_K
+        or not isinstance(metadata.get("ocfda_k"), int)
+        or isinstance(metadata.get("ocfda_k"), bool)
+        or metadata.get("ocfda_k") <= 0
         or metadata.get("support_source") != "explicit"
         or metadata.get("support_seed") is not None
         or not valid_hash
@@ -252,7 +254,7 @@ def load_checkpoint(
     metadata = load_metadata(checkpoint_dir)
     adapter_name = metadata.get("adapter_name")
     method = metadata.get("method", adapter_name)
-    if adapter_name == "ocfda" and metadata.get("protocol") not in {B1_PROTOCOL, H01_PROTOCOL}:
+    if adapter_name == "ocfda" and metadata.get("protocol") not in {None, B1_PROTOCOL, H01_PROTOCOL}:
         raise RuntimeError("OCFDA checkpoints require B1 or H01 protocol metadata")
     _validate_b1_provenance(metadata, checkpoint_dir, base_model)
     base_model = base_model or metadata.get("base_model")
@@ -334,6 +336,19 @@ def load_checkpoint(
             elif protocol == H01_PROTOCOL:
                 _validate_h01_metadata(metadata)
                 support_seed = None
+            elif protocol is None:
+                supports = metadata.get("ocfda_supports")
+                support_k = metadata.get("ocfda_k")
+                if (
+                    not isinstance(supports, dict)
+                    or not supports
+                    or metadata.get("geometry") not in ("aligned", "independent")
+                    or not isinstance(support_k, int)
+                    or isinstance(support_k, bool)
+                    or support_k <= 0
+                ):
+                    raise RuntimeError("general OCFDA checkpoint lacks its support representation")
+                support_seed = metadata.get("support_seed")
             else:
                 raise RuntimeError("OCFDA checkpoint has an unknown protocol")
             model = get_ocfda_model(
@@ -342,7 +357,8 @@ def load_checkpoint(
                 support_seed=support_seed,
                 k=int(metadata["ocfda_k"]),
                 supports=metadata.get("ocfda_supports"),
-                verify_supports_against_seed=protocol == B1_PROTOCOL,
+                verify_supports_against_seed=protocol == B1_PROTOCOL
+                or (protocol is None and support_seed is not None),
             )
             if metadata.get("ocfda_trainable_scalars") != model.optimizer_trainable_params:
                 raise RuntimeError("Checkpoint OCFDA budget does not match the reconstructed adapter")
