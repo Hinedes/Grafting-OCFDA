@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from fine_tuning.run_b1 import (
+from fine_tuning.protocol.run_b1 import (
     EXPECTED_HELDOUT,
     paired_confirmatory_rows,
     phase_window,

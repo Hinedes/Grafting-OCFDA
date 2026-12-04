@@ -1,4 +1,4 @@
-from fine_tuning.b1_statistics import (
+from fine_tuning.protocol.b1_statistics import (
     B1_BENCHMARKS,
     B1_PILOT_SEED,
     B1_SUPPORT_SEEDS,

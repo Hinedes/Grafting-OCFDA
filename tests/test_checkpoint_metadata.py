@@ -3,7 +3,7 @@ import json
 import pytest
 import torch
 
-from fine_tuning.checkpoints import _validate_loaded_adapter, load_metadata
+from fine_tuning.train.checkpoints import _validate_loaded_adapter, load_metadata
 
 
 def test_load_metadata(tmp_path) -> None:

@@ -25,9 +25,9 @@ import torch
 from transformers.generation import utils as generation_utils
 from transformers.generation.beam_search import BeamSearchScorer
 
-from fine_tuning.artifacts import sha256_file
-from fine_tuning.checkpoints import load_checkpoint
-from fine_tuning.evaluate import _response_from_decoded, _run_generation, generate_prompt, load_data, score_prediction
+from fine_tuning.foundation.artifacts import sha256_file
+from fine_tuning.train.checkpoints import load_checkpoint
+from fine_tuning.evaluation.evaluate import _response_from_decoded, _run_generation, generate_prompt, load_data, score_prediction
 from fine_tuning.gperf import process
 from fine_tuning.gperf.backend import GPerfDecoder
 from fine_tuning.gperf.state import bits

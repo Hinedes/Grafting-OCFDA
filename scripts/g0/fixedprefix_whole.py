@@ -34,7 +34,7 @@ BATCH_SIZE = 16
 
 
 def build_fixed_batches(tokenizer, device):
-    from fine_tuning.evaluate import generate_prompt
+    from fine_tuning.evaluation.evaluate import generate_prompt
 
     sequences = []
     for dataset in DATASETS:

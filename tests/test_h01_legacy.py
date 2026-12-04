@@ -10,14 +10,14 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from fine_tuning.finetune import train
-from fine_tuning.checkpoints import _validate_h01_metadata, _verify_h01_support_hash
-from fine_tuning.h01_support import (
+from fine_tuning.train.finetune import train
+from fine_tuning.train.checkpoints import _validate_h01_metadata, _verify_h01_support_hash
+from fine_tuning.graft.h01_support import (
     assert_support_matches_model,
     canonical_support,
     support_sha256,
 )
-from fine_tuning.ocfda import generate_supports, get_ocfda_model
+from fine_tuning.graft.ocfda import generate_supports, get_ocfda_model
 
 
 class TinyMlp(torch.nn.Module):

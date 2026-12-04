@@ -43,8 +43,8 @@ def poison(byte):
 
 @pytest.fixture(scope="module")
 def setup():
-    from fine_tuning.checkpoints import load_checkpoint
-    from fine_tuning.evaluate import generate_prompt, load_data
+    from fine_tuning.train.checkpoints import load_checkpoint
+    from fine_tuning.evaluation.evaluate import generate_prompt, load_data
 
     was = torch.are_deterministic_algorithms_enabled()
     torch.use_deterministic_algorithms(True)
@@ -74,7 +74,7 @@ def test_source_fingerprints_match_the_validated_libraries():
 @torch.no_grad()
 def test_graft_column_write_is_bitwise_and_mutations_are_detected(setup):
     from fine_tuning.gperf import graft_colwrite as gc
-    from fine_tuning.ocfda import OCFDALinear
+    from fine_tuning.graft.ocfda import OCFDALinear
 
     model, tokenizer, prompts = setup
     seen = {}
@@ -85,7 +85,7 @@ def test_graft_column_write_is_bitwise_and_mutations_are_detected(setup):
 
     hooks = [l.mlp.register_forward_pre_hook(keep(i)) for i, l in enumerate(model.model.layers)]
     try:
-        from fine_tuning.evaluate import _run_generation
+        from fine_tuning.evaluation.evaluate import _run_generation
 
         _run_generation(model, encode(tokenizer, model, prompts["gsm8k"]), tokenizer, 4, 2)
     finally:
@@ -131,7 +131,7 @@ def test_graft_column_write_is_bitwise_and_mutations_are_detected(setup):
 def test_support_metadata_swap_falls_back_bitwise():
     """Active probe: a validated support swapped (same pointer) to a strided view must take the eager path, bitwise."""
     from fine_tuning.gperf import graft_colwrite as gc
-    from fine_tuning.ocfda import OCFDALinear
+    from fine_tuning.graft.ocfda import OCFDALinear
 
     torch.manual_seed(0)
     p = OCFDALinear(torch.nn.Linear(64, 256, bias=False).to("cuda", torch.bfloat16), "gate_proj", support=range(57))
@@ -154,7 +154,7 @@ def test_support_metadata_swap_falls_back_bitwise():
 
 @torch.no_grad()
 def test_strided_support_takes_the_reference_path(setup):
-    from fine_tuning.evaluate import _run_generation
+    from fine_tuning.evaluation.evaluate import _run_generation
     from fine_tuning.gperf import process
     from fine_tuning.gperf.backend import GPerfDecoder
 
@@ -210,7 +210,7 @@ class _PlainSharedPool:
 @torch.no_grad()
 @pytest.mark.parametrize("variant,expect_mismatch", [("control", False), ("plain", True), ("owned", False)])
 def test_graph_pool_ownership_under_shuffled_replay(setup, variant, expect_mismatch):
-    from fine_tuning.evaluate import _run_generation
+    from fine_tuning.evaluation.evaluate import _run_generation
     from fine_tuning.gperf import graph_pool, process
     from fine_tuning.gperf import segmented as sd
 
@@ -251,8 +251,8 @@ def test_graph_pool_ownership_under_shuffled_replay(setup, variant, expect_misma
 def test_segmented_lifecycle_guards(setup):
     from transformers.cache_utils import DynamicCache
 
-    from fine_tuning.evaluate import _run_generation
-    from fine_tuning.graft_manage import detach_graft, enable_graft
+    from fine_tuning.evaluation.evaluate import _run_generation
+    from fine_tuning.graft.graft_manage import detach_graft, enable_graft
     from fine_tuning.gperf import process
     from fine_tuning.gperf import segmented as sd
 
@@ -350,7 +350,7 @@ def _logits(model, run):
 @torch.no_grad()
 @pytest.mark.parametrize("task,n", [("gsm8k", 16), ("AddSub", 8)])
 def test_backend_parity_with_reference(setup, task, n):
-    from fine_tuning.evaluate import _run_generation
+    from fine_tuning.evaluation.evaluate import _run_generation
     from fine_tuning.gperf import process
     from fine_tuning.gperf.backend import GPerfDecoder
 
@@ -374,7 +374,7 @@ def test_backend_parity_with_reference(setup, task, n):
 
 @torch.no_grad()
 def test_unsupported_rows_take_the_reference_path(setup):
-    from fine_tuning.evaluate import _run_generation
+    from fine_tuning.evaluation.evaluate import _run_generation
     from fine_tuning.gperf import process
     from fine_tuning.gperf.backend import GPerfDecoder
 
@@ -389,7 +389,7 @@ def test_unsupported_rows_take_the_reference_path(setup):
 
 @torch.no_grad()
 def test_backend_outside_evaluator_process_is_reference_and_settings_are_confined(setup):
-    from fine_tuning.evaluate import _run_generation
+    from fine_tuning.evaluation.evaluate import _run_generation
     from fine_tuning.gperf import process
     from fine_tuning.gperf.backend import GPerfDecoder
 
@@ -408,7 +408,7 @@ def test_backend_outside_evaluator_process_is_reference_and_settings_are_confine
 
 @torch.no_grad()
 def test_prep_hoist_on_off_parity(setup):
-    from fine_tuning.evaluate import _run_generation
+    from fine_tuning.evaluation.evaluate import _run_generation
     from fine_tuning.gperf import process
     from fine_tuning.gperf.backend import GPerfDecoder
 
@@ -430,7 +430,7 @@ def test_prep_hoist_on_off_parity(setup):
 
 @torch.no_grad()
 def test_in_place_support_edit_invalidates_captured_graphs(setup):
-    from fine_tuning.evaluate import _run_generation
+    from fine_tuning.evaluation.evaluate import _run_generation
     from fine_tuning.gperf import process
     from fine_tuning.gperf.backend import GPerfDecoder
 

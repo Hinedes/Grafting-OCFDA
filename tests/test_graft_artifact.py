@@ -7,8 +7,8 @@ import torch
 import torch.nn.functional as F
 from safetensors.torch import load_file, save_file
 
-from fine_tuning.graft_artifact import load_graft, save_graft
-from fine_tuning.ocfda import (
+from fine_tuning.graft.graft_artifact import load_graft, save_graft
+from fine_tuning.graft.ocfda import (
     OCFDA_PARAMETER_MARKER,
     OCFDA_SUPPORT_MARKER,
     get_ocfda_model,

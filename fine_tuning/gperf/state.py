@@ -7,7 +7,7 @@ deterministic-math settings.
 
 import torch
 
-from fine_tuning.ocfda import OCFDALinear
+from fine_tuning.graft.ocfda import OCFDALinear
 
 PROJECTIONS = ("gate_proj", "up_proj", "down_proj")
 

@@ -4,7 +4,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from fine_tuning import liger_exact as LE
+from fine_tuning.train import liger_exact as LE
 
 B, T, H, V = 3, 7, 16, 50
 

@@ -11,7 +11,7 @@ import torch
 import transformers
 from transformers.loss.loss_utils import ForCausalLMLoss
 
-from fine_tuning import liger_exact as LE
+from fine_tuning.train import liger_exact as LE
 
 KEY = next(iter(LE.VALIDATED))  # (device, torch, transformers, hidden, vocab, weight dtype, chunk_mem_const)
 
@@ -196,7 +196,7 @@ def test_torch_compile_routes_to_eager():
 
 
 def test_loss_head_report():
-    from fine_tuning.finetune import _loss_head_report
+    from fine_tuning.train.finetune import _loss_head_report
 
     r = _loss_head_report("auto", Counter({"exact_head": 5, "fallback:not_training": 2,
                                                   "backward_precomputed": 5}), 8)
@@ -216,7 +216,7 @@ def test_loss_head_report_is_session_scoped():
     """A resumed run reports only its own session (the counters are not checkpointed), and says so."""
     from transformers.trainer_callback import ExportableState
 
-    from fine_tuning.finetune import _loss_head_report, _SessionStart
+    from fine_tuning.train.finetune import _loss_head_report, _SessionStart
 
     start = _SessionStart()
     start.on_train_begin(None, SimpleNamespace(global_step=2), None)  # HF calls it after loading resumed state
@@ -231,7 +231,7 @@ def test_loss_head_report_is_session_scoped():
 
 @pytest.mark.parametrize("kw", [dict(use_liger_loss=True, loss_head="auto"), dict(loss_head="fused")])
 def test_train_rejects_conflicting_or_unknown_heads(kw):
-    from fine_tuning.finetune import train
+    from fine_tuning.train.finetune import train
 
     with pytest.raises(ValueError, match="loss_head"):
         train(base_model="unused", adapter_name="lora", **kw)
@@ -245,7 +245,7 @@ def test_train_rejects_conflicting_or_unknown_heads(kw):
     (["--use-liger-loss", "--loss-head", "liger"], dict(loss_head="liger", use_liger_loss=True)),
 ])
 def test_h01_cli_loss_head(argv, expected, monkeypatch):
-    from fine_tuning import h01_train
+    from fine_tuning.train import h01_train
 
     seen = {}
     monkeypatch.setattr(h01_train, "train", lambda **kw: seen.update(kw))
@@ -258,7 +258,7 @@ def test_h01_cli_loss_head(argv, expected, monkeypatch):
 
 
 def test_h01_cli_rejects_conflict(monkeypatch):
-    from fine_tuning import h01_train
+    from fine_tuning.train import h01_train
 
     monkeypatch.setattr(sys, "argv", ["h01_train", "--model", "m", "--train-data", "d", "--artifact-manifest", "a",
                                       "--support-json", "s", "--output-dir", "o", "--seed", "1",
@@ -268,15 +268,15 @@ def test_h01_cli_rejects_conflict(monkeypatch):
 
 
 def test_evaluator_default_is_auto(monkeypatch):
-    from fine_tuning.evaluate_checkpoint import parse_args
+    from fine_tuning.evaluation.evaluate_checkpoint import parse_args
 
     monkeypatch.setattr(sys, "argv", ["evaluate_checkpoint", "--checkpoint", "c"])
     assert parse_args().decode_backend == "auto"
 
 
 def test_resolve_decode_backend(monkeypatch):
-    from fine_tuning.checkpoints import B1_PROTOCOL
-    from fine_tuning.evaluate_checkpoint import resolve_decode_backend
+    from fine_tuning.train.checkpoints import B1_PROTOCOL
+    from fine_tuning.evaluation.evaluate_checkpoint import resolve_decode_backend
     from fine_tuning.gperf import compat
 
     assert resolve_decode_backend("reference", {}, 16) == ("reference", None)
@@ -302,13 +302,14 @@ def test_b1_path_keeps_frozen_defaults():
     import pathlib
     import re
 
-    from fine_tuning import evaluate, finetune
+    from fine_tuning.evaluation import evaluate
+    from fine_tuning.train import finetune
 
     assert inspect.signature(finetune.train).parameters["loss_head"].default == "eager"
     assert inspect.signature(evaluate.eval_model).parameters["decode_backend"].default == "reference"
     option = re.compile(r"""loss_head\s*=|["']loss_head["']|--loss-head|decode_backend|use_liger""")
-    pkg = pathlib.Path(finetune.__file__).parent
-    for name in ("run_b1.py", "math_experiment_tables.py", "parallel_eval.py"):
+    pkg = pathlib.Path(finetune.__file__).parent.parent
+    for name in ("protocol/run_b1.py", "protocol/math_experiment_tables.py", "evaluation/parallel_eval.py"):
         assert not option.search((pkg / name).read_text()), name
 
 

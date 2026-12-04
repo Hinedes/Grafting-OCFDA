@@ -76,7 +76,7 @@ def graft_named(model):
 def build_model(endpoint_dir, device="cuda", dtype=torch.bfloat16, load_state=True):
     from safetensors.torch import load_file
 
-    from fine_tuning.ocfda import get_ocfda_model
+    from fine_tuning.graft.ocfda import get_ocfda_model
 
     with open(os.path.join(endpoint_dir, "supertuning_config.json"), "r", encoding="utf-8") as handle:
         metadata = json.load(handle)

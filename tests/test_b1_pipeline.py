@@ -13,8 +13,8 @@ import pandas as pd
 import pytest
 import torch
 
-from fine_tuning.evaluate import eval_model
-from fine_tuning.math_experiment_tables import (
+from fine_tuning.evaluation.evaluate import eval_model
+from fine_tuning.protocol.math_experiment_tables import (
     FULL_LLAMA_TARGET_MODULES,
     RunSpec,
     build_budget_plan,
@@ -40,7 +40,7 @@ class FrozenLlamaConfig:
 
 def test_budget_plan_matches_frozen_formula_for_both_geometries(monkeypatch) -> None:
     monkeypatch.setattr(
-        "fine_tuning.math_experiment_tables.AutoConfig.from_pretrained",
+        "fine_tuning.protocol.math_experiment_tables.AutoConfig.from_pretrained",
         lambda *args, **kwargs: FrozenLlamaConfig(),
     )
     args = SimpleNamespace(

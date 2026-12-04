@@ -170,7 +170,7 @@ def test_generate_batch_rejected_request_runs_like_explicit_reference_accepted_o
     """A request G-PERF rejects runs the model as an explicit reference request does (Accelerate's prepared forward,
     the caller's modes and grad mode); an accepted one runs through evaluation_view (own forward, eval, no grad).
     Both restore the same wrapper object, modes and grad mode, also after an exception."""
-    from fine_tuning.evaluate import _generate_batch
+    from fine_tuning.evaluation.evaluate import _generate_batch
     from fine_tuning.gperf.backend import GPerfDecoder
 
     log, seen = [], []
@@ -187,7 +187,7 @@ def test_generate_batch_rejected_request_runs_like_explicit_reference_accepted_o
     def accepted(self, inputs, tok, beams, new, run_generation, scorer_hook):
         return run_generation(self.model, inputs, tok, beams, new)
 
-    with patch("fine_tuning.evaluate._run_generation", run):
+    with patch("fine_tuning.evaluation.evaluate._run_generation", run):
         assert _generate_batch(m, ids, None, 4, 8, "reference") == "out"
         assert _generate_batch(m, ids, None, 4, 8, "auto") == "out"  # rejected on CPU: no_cuda
         assert m._gperf_decoder.last_run["path"] == "reference"
@@ -196,7 +196,7 @@ def test_generate_batch_rejected_request_runs_like_explicit_reference_accepted_o
             assert _generate_batch(m, ids, None, 4, 8, "gperf") == "out"
         assert seen == [(True, True, True), (True, True, True), (False, False, False)]
         assert log == ["wrapper", "wrapper"]
-        for exc_patch in (patch("fine_tuning.evaluate._run_generation", side_effect=RuntimeError("boom")),
+        for exc_patch in (patch("fine_tuning.evaluation.evaluate._run_generation", side_effect=RuntimeError("boom")),
                           patch.object(GPerfDecoder, "generate", side_effect=RuntimeError("boom"))):
             with pytest.raises(RuntimeError), exc_patch:
                 _generate_batch(m, ids, None, 4, 8, "auto")
@@ -208,7 +208,7 @@ def test_generate_batch_rejected_request_runs_like_explicit_reference_accepted_o
 def test_generate_batch_runs_unsupported_wrappers_on_the_reference_path(kind):
     """auto / gperf requests on a model with an unsupported forward chain: no exception, the reference path, through
     that forward."""
-    from fine_tuning.evaluate import _generate_batch
+    from fine_tuning.evaluation.evaluate import _generate_batch
 
     m = Tiny()
     f = unsupported(kind, m)
@@ -219,7 +219,7 @@ def test_generate_batch_runs_unsupported_wrappers_on_the_reference_path(kind):
         return "out"
 
     ids = {"input_ids": torch.zeros(1, 2, dtype=torch.long)}
-    with patch("fine_tuning.evaluate._run_generation", run):
+    with patch("fine_tuning.evaluation.evaluate._run_generation", run):
         for backend in ("auto", "gperf"):
             assert _generate_batch(m, ids, None, 4, 8, backend) == "out"
             assert m._gperf_decoder.last_run["path"] == "reference"
@@ -281,7 +281,7 @@ def test_auto_fallback_is_bitwise_explicit_reference_under_accelerate_bf16_autoc
 
     from transformers import LlamaConfig, LlamaForCausalLM
 
-    from fine_tuning.evaluate import _generate_batch
+    from fine_tuning.evaluation.evaluate import _generate_batch
 
     torch.manual_seed(0)
     cfg = LlamaConfig(vocab_size=64, hidden_size=32, intermediate_size=64, num_hidden_layers=2, num_attention_heads=4,

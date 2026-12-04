@@ -39,7 +39,7 @@ from transformers.cache_utils import DynamicCache
 from transformers.models.llama import modeling_llama
 from transformers.models.llama.modeling_llama import LlamaAttention, LlamaDecoderLayer, LlamaMLP, LlamaRMSNorm
 
-from fine_tuning.ocfda import OCFDALinear
+from fine_tuning.graft.ocfda import OCFDALinear
 
 from . import graft_colwrite, graph_pool
 from . import state as graph_mlp

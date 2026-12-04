@@ -7,7 +7,7 @@ from dense_plus_sparse_linear import (
     random_sparse_indices,
     select_magnitude_indices,
 )
-from fine_tuning.baselines.sift import _sample_without_replacement
+from fine_tuning.comparators.baselines.sift import _sample_without_replacement
 from src.mask import select_rowwise_bottom_then_global_fill
 
 

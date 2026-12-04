@@ -15,9 +15,9 @@ Set up a development environment and run the local checks with:
 ```bash
 python -m pip install -e ".[dev]"
 python -m py_compile \
-  fine_tuning/finetune.py \
-  fine_tuning/math_experiment_tables.py \
-  fine_tuning/launch_math_methods.py
+  fine_tuning/train/finetune.py \
+  fine_tuning/protocol/math_experiment_tables.py \
+  fine_tuning/protocol/launch_math_methods.py
 pytest
 ```
 

@@ -9,7 +9,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from fine_tuning.h01_objective import (
+from fine_tuning.protocol.h01_objective import (
     LIntendedCollator,
     count_labels,
     count_shifted,
@@ -99,7 +99,7 @@ class H01ObjectiveTests(unittest.TestCase):
         self.assertEqual(len(encoded["attention_mask"]), len(encoded["input_ids"]))
         self.assertIn("### Response:", generate_prompt(data))
         try:
-            from fine_tuning.finetune import generate_prompt as historical
+            from fine_tuning.train.finetune import generate_prompt as historical
         except Exception:
             historical = None
         if historical is not None:

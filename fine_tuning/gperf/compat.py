@@ -70,7 +70,7 @@ def _targets():
     from transformers.modeling_attn_mask_utils import AttentionMaskConverter
     from transformers.models.llama.modeling_llama import LlamaAttention, LlamaDecoderLayer
 
-    from fine_tuning.ocfda import OCFDALinear
+    from fine_tuning.graft.ocfda import OCFDALinear
 
     return {
         "GenerationMixin.prepare_inputs_for_generation": GenerationMixin.prepare_inputs_for_generation,
@@ -144,7 +144,7 @@ def mask_reason(ids, mask):
 
 
 def request_reason(model, inputs, num_beams, max_new_tokens):
-    from fine_tuning.ocfda import OCFDALinear
+    from fine_tuning.graft.ocfda import OCFDALinear
 
     if not process.active():
         return "not_in_evaluator_process"

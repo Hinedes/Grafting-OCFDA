@@ -7,11 +7,11 @@ import sys
 
 import pytest
 
-from fine_tuning import competitive_gate as gate
-from fine_tuning.math_experiment_tables import RunSpec
+from fine_tuning.protocol import competitive_gate as gate
+from fine_tuning.protocol.math_experiment_tables import RunSpec
 
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MANIFEST_PATH = os.path.join(REPO_DIR, "fine_tuning", "competitive_gate_manifest.json")
+MANIFEST_PATH = os.path.join(REPO_DIR, "fine_tuning", "protocol", "competitive_gate_manifest.json")
 
 
 def _manifest() -> dict:

@@ -4,7 +4,7 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from fine_tuning.ocfda import (
+from fine_tuning.graft.ocfda import (
     OCFDA_PROJECTIONS,
     OCFDALinear,
     generate_supports,

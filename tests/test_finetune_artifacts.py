@@ -2,7 +2,7 @@
 
 import os
 
-from fine_tuning.finetune import resolve_artifact_path
+from fine_tuning.train.finetune import resolve_artifact_path
 
 
 def test_basename_only_path_resolves_against_output_dir(tmp_path, monkeypatch) -> None:

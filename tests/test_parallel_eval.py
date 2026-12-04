@@ -2,8 +2,8 @@ import json
 
 import pytest
 
-from fine_tuning.evaluate_pilot_winners import EXPECTED_TRAINABLE_SCALARS, find_winner_checkpoint
-from fine_tuning.parallel_eval import _merge_shards, evaluate_checkpoint_parallel
+from fine_tuning.protocol.evaluate_pilot_winners import EXPECTED_TRAINABLE_SCALARS, find_winner_checkpoint
+from fine_tuning.evaluation.parallel_eval import _merge_shards, evaluate_checkpoint_parallel
 
 
 def test_find_winner_checkpoint_run_id(tmp_path) -> None:

@@ -1,7 +1,7 @@
 import os
 
-from fine_tuning.data_integrity import DEFAULT_DATASET_DIR, audit_overlap, write_heldout
-from fine_tuning.evaluate import extract_answer_letter, load_data
+from fine_tuning.protocol.data_integrity import DEFAULT_DATASET_DIR, audit_overlap, write_heldout
+from fine_tuning.evaluation.evaluate import extract_answer_letter, load_data
 
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TRAINING_DIR = os.path.join(REPO_DIR, "fine_tuning", "ft-training_set")

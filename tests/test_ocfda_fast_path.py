@@ -2,7 +2,7 @@
 
 import torch
 
-from fine_tuning.ocfda import OCFDALinear
+from fine_tuning.graft.ocfda import OCFDALinear
 
 
 def _pair(projection, in_features=8, out_features=8, support=(1, 3, 5)):

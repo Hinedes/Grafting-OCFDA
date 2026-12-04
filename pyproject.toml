@@ -41,12 +41,12 @@ dev = [
 Repository = "https://github.com/Hinedes/Grafting-OCFDA"
 
 [project.scripts]
-supertuning-math = "fine_tuning.math_experiment_tables:main"
-supertuning-launch = "fine_tuning.launch_math_methods:main"
-supertuning-profile = "fine_tuning.profile_efficiency:main"
-supertuning-eval = "fine_tuning.evaluate_checkpoint:main"
-supertuning-data-audit = "fine_tuning.data_integrity:main"
-grafting-b1 = "fine_tuning.run_b1:main"
+supertuning-math = "fine_tuning.protocol.math_experiment_tables:main"
+supertuning-launch = "fine_tuning.protocol.launch_math_methods:main"
+supertuning-profile = "fine_tuning.protocol.profile_efficiency:main"
+supertuning-eval = "fine_tuning.evaluation.evaluate_checkpoint:main"
+supertuning-data-audit = "fine_tuning.protocol.data_integrity:main"
+grafting-b1 = "fine_tuning.protocol.run_b1:main"
 grafting = "grafting:main"
 
 [tool.setuptools]
@@ -70,7 +70,7 @@ addopts = "-q"
 [tool.ruff]
 target-version = "py310"
 line-length = 120
-extend-exclude = ["fine_tuning/rosa/rosa"]
+extend-exclude = ["fine_tuning/comparators/rosa/rosa"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I"]

@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from fine_tuning.evaluate import eval_model
+from fine_tuning.evaluation.evaluate import eval_model
 
 
 class FakeTokenizer:

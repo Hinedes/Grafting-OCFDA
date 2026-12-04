@@ -12,8 +12,8 @@ def test_rosa_wraps_linear_layer_with_official_peft(monkeypatch) -> None:
     fake_bnb.functional = types.SimpleNamespace()
     monkeypatch.setitem(sys.modules, "bitsandbytes", fake_bnb)
 
-    from fine_tuning.rosa.rosa.layer import Linear
-    from fine_tuning.rosa.rosa_adapter import get_rosa_model, get_rosa_model_state_dict
+    from fine_tuning.comparators.rosa.rosa.layer import Linear
+    from fine_tuning.comparators.rosa.rosa_adapter import get_rosa_model, get_rosa_model_state_dict
 
     model = torch.nn.Sequential()
     model.add_module("q_proj", torch.nn.Linear(4, 3, bias=False))

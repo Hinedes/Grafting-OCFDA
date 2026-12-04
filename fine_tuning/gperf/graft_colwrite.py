@@ -24,7 +24,7 @@ from unittest.mock import patch
 import torch
 import torch.nn.functional as F
 
-from fine_tuning.ocfda import OCFDALinear
+from fine_tuning.graft.ocfda import OCFDALinear
 
 ORIGINAL_FORWARD = OCFDALinear.forward
 STATS = Counter()

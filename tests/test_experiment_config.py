@@ -3,8 +3,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from fine_tuning.launch_math_methods import parse_args as parse_launcher_args
-from fine_tuning.math_experiment_tables import (
+from fine_tuning.protocol.launch_math_methods import parse_args as parse_launcher_args
+from fine_tuning.protocol.math_experiment_tables import (
     RunSpec,
     parse_args,
     parse_method,
@@ -72,7 +72,7 @@ def test_base_dry_run_does_not_load_model(monkeypatch, tmp_path) -> None:
         raise AssertionError("dry run loaded model weights")
 
     monkeypatch.setattr(
-        "fine_tuning.math_experiment_tables.AutoModelForCausalLM.from_pretrained",
+        "fine_tuning.protocol.math_experiment_tables.AutoModelForCausalLM.from_pretrained",
         fail_if_called,
     )
     args = SimpleNamespace(
@@ -115,7 +115,7 @@ def test_unified_runner_only_passes_supported_arguments_to_rosa(monkeypatch, tmp
         return expected_model, expected_tokenizer
 
     monkeypatch.setattr(
-        "fine_tuning.math_experiment_tables.import_rosa_train",
+        "fine_tuning.protocol.math_experiment_tables.import_rosa_train",
         lambda: fake_train_rosa,
     )
     spec = RunSpec(seed=0, model="example/model", lora_r=8, lr=5e-4, method="rosa")

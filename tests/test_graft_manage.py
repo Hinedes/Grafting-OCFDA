@@ -11,16 +11,16 @@ import torch.nn.functional as F
 from safetensors.torch import save_file
 from transformers import LlamaConfig, LlamaForCausalLM
 
-from fine_tuning.graft_artifact import save_graft
-from fine_tuning.graft_manage import (
+from fine_tuning.graft.graft_artifact import save_graft
+from fine_tuning.graft.graft_manage import (
     attach_graft,
     detach_graft,
     enable_graft,
     list_grafts,
     swap_graft,
 )
-from fine_tuning.graft_train import encode_examples, format_prompt_prefix, train_graft
-from fine_tuning.ocfda import get_ocfda_model, get_ocfda_model_state_dict
+from fine_tuning.train.graft_train import encode_examples, format_prompt_prefix, train_graft
+from fine_tuning.graft.ocfda import get_ocfda_model, get_ocfda_model_state_dict
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -114,7 +114,7 @@ def run_cli(*args: str) -> subprocess.CompletedProcess:
     env = os.environ.copy()
     env["PYTHONPATH"] = str(REPO_ROOT)
     return subprocess.run(
-        [sys.executable, "-m", "fine_tuning.graft_cli", *args],
+        [sys.executable, "-m", "fine_tuning.graft.graft_cli", *args],
         cwd=str(REPO_ROOT),
         env=env,
         capture_output=True,

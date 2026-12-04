@@ -32,7 +32,7 @@ if [[ -n "${WANDB_PROJECT:-}" ]]; then
   EXTRA_ARGS+=(--wandb_project "$WANDB_PROJECT")
 fi
 
-"$PYTHON" -m fine_tuning.launch_math_methods \
+"$PYTHON" -m fine_tuning.protocol.launch_math_methods \
   --gpus "$GPUS" \
   --config "$CONFIG" \
   --base_out_dir "$RUN_ROOT/results" \

@@ -344,7 +344,7 @@ def test_request_rejects_layers_the_capture_contract_refuses(monkeypatch):
     """bd64491 runtime review: a projection forward hook passed request_reason, then LayerGraphs refused the capture
     (fingerprint None) in the middle of the request. The request guard now applies the capture contract itself."""
     from fine_tuning.gperf import state
-    from fine_tuning.ocfda import OCFDALinear
+    from fine_tuning.graft.ocfda import OCFDALinear
 
     m = _tiny().to(torch.bfloat16)
     for layer in m.model.layers:
@@ -377,7 +377,7 @@ def test_request_rejects_layers_the_capture_contract_refuses(monkeypatch):
 def _capturable():
     """Tiny BF16 Llama whose layers the capture contract accepts (attached OCFDA MLP projections), eval mode."""
     from fine_tuning.gperf import state
-    from fine_tuning.ocfda import OCFDALinear
+    from fine_tuning.graft.ocfda import OCFDALinear
 
     m = _tiny().to(torch.bfloat16)
     for layer in m.model.layers:
@@ -660,7 +660,7 @@ def test_explicit_gperf_unbatched_never_opens_the_evaluator(monkeypatch, tmp_pat
     although unbatched generation always runs the reference path."""
     from types import SimpleNamespace
 
-    from fine_tuning import evaluate_checkpoint as ec
+    from fine_tuning.evaluation import evaluate_checkpoint as ec
 
     inside = []
     monkeypatch.setattr(ec, "load_checkpoint", lambda *a, **k: (torch.nn.Linear(1, 1), None, {}))
@@ -678,7 +678,7 @@ def test_explicit_gperf_unbatched_never_opens_the_evaluator(monkeypatch, tmp_pat
 def test_checkpoint_cli_restores_process_settings_after_normal_and_exceptional_exit(monkeypatch, tmp_path):
     from types import SimpleNamespace
 
-    from fine_tuning import evaluate_checkpoint as ec
+    from fine_tuning.evaluation import evaluate_checkpoint as ec
 
     inside = []
 
@@ -713,14 +713,14 @@ def test_fingerprint_table_names_resolve():
 # ---------------------------------------------------------------- evaluator wiring
 
 def test_eval_model_rejects_unknown_backend():
-    from fine_tuning.evaluate import eval_model
+    from fine_tuning.evaluation.evaluate import eval_model
 
     with pytest.raises(ValueError):
         eval_model("gsm8k", None, None, decode_backend="fast")
 
 
 def test_gperf_backend_takes_reference_path_outside_envelope():
-    from fine_tuning.evaluate import _generate_batch
+    from fine_tuning.evaluation.evaluate import _generate_batch
     from fine_tuning.gperf.backend import decoder_for
 
     calls = []
@@ -730,7 +730,7 @@ def test_gperf_backend_takes_reference_path_outside_envelope():
 
     m = M()
     out = object()
-    with patch("fine_tuning.evaluate._run_generation", lambda *a: calls.append(a) or out):
+    with patch("fine_tuning.evaluation.evaluate._run_generation", lambda *a: calls.append(a) or out):
         assert _generate_batch(m, {"input_ids": torch.zeros(1, 2, dtype=torch.long)}, None, 4, 8, "gperf") is out
     dec = decoder_for(m)
     assert dec.last_run["path"] == "reference" and len(calls) == 1
@@ -818,7 +818,7 @@ def test_prep_hoist_mismatched_objects_take_the_original_path():
 
 def _graft_mlp():
     from fine_tuning.gperf import state
-    from fine_tuning.ocfda import OCFDALinear
+    from fine_tuning.graft.ocfda import OCFDALinear
 
     mlp = _tiny().model.layers[0].mlp
     for name in state.PROJECTIONS:

@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
 
-from fine_tuning.baselines import SIFT
+from fine_tuning.comparators.baselines import SIFT
 
 
 class TinyModel(nn.Module):

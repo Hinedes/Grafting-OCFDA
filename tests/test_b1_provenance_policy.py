@@ -9,9 +9,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from fine_tuning import run_b1
+from fine_tuning.protocol import run_b1
 
-REPO = pathlib.Path(run_b1.__file__).resolve().parents[1]
+REPO = pathlib.Path(run_b1.__file__).resolve().parents[2]
 
 
 def _args(tmp_path):
