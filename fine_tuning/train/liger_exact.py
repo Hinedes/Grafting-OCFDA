@@ -39,7 +39,7 @@ from transformers import Trainer
 from transformers.loss.loss_utils import ForCausalLMLoss as _HF_CAUSAL_LM_LOSS
 from transformers.models.llama.modeling_llama import LlamaForCausalLM as _HF_LLAMA
 
-from ..gperf.lifecycle import accelerate_wrapper
+from ..foundation.substrate import accelerate_wrapper
 
 # The functions themselves, taken at import: a later class-level patch rebinds the class attribute, so comparing
 # against _HF_LLAMA.forward / torch.nn.Linear.forward would follow the patch on both sides.
