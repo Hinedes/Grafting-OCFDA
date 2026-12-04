@@ -11,7 +11,7 @@ import torch
 import transformers
 from transformers.loss.loss_utils import ForCausalLMLoss
 
-from fine_tuning.train import liger_exact as LE
+from fine_tuning.gperf import liger_exact as LE
 
 KEY = next(iter(LE.VALIDATED))  # (device, torch, transformers, hidden, vocab, weight dtype, chunk_mem_const)
 

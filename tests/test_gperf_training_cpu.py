@@ -49,7 +49,7 @@ def test_resolve_loss_head():
 
 
 def test_causal_lm_loss_on_cpu_is_eager_and_counted():
-    from fine_tuning.train import liger_exact as LE
+    from fine_tuning.gperf import liger_exact as LE
 
     model = _tiny()
     input_ids, attention_mask, labels = _batch()
@@ -89,7 +89,7 @@ def test_causal_lm_loss_liger_is_trainer_only():
 
 
 def test_trainer_for_matches_finetune_selection():
-    from fine_tuning.train import liger_exact
+    from fine_tuning.gperf import liger_exact
 
     cls, kwargs = training.trainer_for("eager")
     assert cls is transformers.Trainer and kwargs == {}

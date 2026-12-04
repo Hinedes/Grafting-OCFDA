@@ -51,11 +51,11 @@ def trainer_for(loss_head, chunk_mem_const=8):
 
     trainer_cls, kwargs = Trainer, {}
     if loss_head == "liger":
-        from ..train.h01_liger import LigerLossTrainer
+        from .h01_liger import LigerLossTrainer
         trainer_cls = LigerLossTrainer
         kwargs["liger_chunk_mem_const"] = chunk_mem_const
     elif loss_head in ("auto", "exact_chunked"):
-        from ..train import liger_exact
+        from . import liger_exact
         trainer_cls = liger_exact.ExactChunkedLossTrainer
         kwargs.update(chunk_mem_const=chunk_mem_const, require_validated=loss_head == "auto")
     return trainer_cls, kwargs
@@ -74,7 +74,7 @@ def causal_lm_loss(model, input_ids, attention_mask, labels, loss_head="auto", c
     if loss_head == "eager":
         return model(input_ids=input_ids, attention_mask=attention_mask, labels=labels).loss
 
-    from ..train import liger_exact
+    from . import liger_exact
 
     reason = None
     if not (model.training and torch.is_grad_enabled()):
@@ -101,7 +101,7 @@ def causal_lm_loss(model, input_ids, attention_mask, labels, loss_head="auto", c
 
 
 def _exact_head():
-    from ..train import liger_exact
+    from . import liger_exact
     return liger_exact
 
 
