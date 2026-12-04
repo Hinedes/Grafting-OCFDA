@@ -49,7 +49,7 @@ def main() -> None:
                         "head with structural guards only (qualifying a new platform). liger: Liger FLCE, "
                         "numerically different, legacy diagnostic.")
     parser.add_argument("--use-liger-loss", action="store_true",
-                        help="Legacy spelling of --loss-head liger (numerically different; see h01_liger.py).")
+                        help="Legacy spelling of --loss-head liger (numerically different; see liger_flce.py).")
     parser.add_argument("--liger-chunk-mem-const", type=int, default=8,
                         help="Row-chunk constant of the liger and exact_chunked heads (validated: 8).")
     parser.add_argument("--ocfda-fast-path", action="store_true",

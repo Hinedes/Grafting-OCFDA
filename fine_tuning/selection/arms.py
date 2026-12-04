@@ -13,7 +13,7 @@ import json
 from pathlib import Path
 from typing import Any, Mapping
 
-from ..graft.h01_support import read_support, support_sha256, write_support
+from ..graft.support_format import read_support, support_sha256, write_support
 
 ARMS = ("importance", "random", "low")
 SCORE_MANIFEST_FORMAT = "h01-score-manifest-v1"
@@ -34,7 +34,7 @@ def _manifest_sha256(manifest: Mapping[str, Any]) -> str:
 def random_support(seed: int, *, num_layers: int, hidden_size: int, intermediate_size: int, k: int) -> tuple[dict, dict]:
     """The aligned random support OCFDA itself draws for ``seed``, and its random-arm manifest."""
 
-    from ..graft.h01_support import canonical_support
+    from ..graft.support_format import canonical_support
     from ..graft.ocfda import generate_supports
 
     drawn = generate_supports(intermediate_size=intermediate_size, num_layers=num_layers, k=k, geometry="aligned",

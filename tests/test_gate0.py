@@ -21,7 +21,7 @@ from fine_tuning.selection import gate0
 from fine_tuning.selection import arms, calibration, finite_difference
 from fine_tuning.selection.objective import count_labels  # noqa: E402
 from fine_tuning.selection.importance_scorer import score_batches, select_supports  # noqa: E402
-from fine_tuning.graft.h01_support import read_support, write_support  # noqa: E402
+from fine_tuning.graft.support_format import read_support, write_support  # noqa: E402
 
 SHAPE = dict(num_layers=C.LAYERS, hidden_size=C.HIDDEN, intermediate_size=C.INTERMEDIATE)
 

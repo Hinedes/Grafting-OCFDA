@@ -49,4 +49,4 @@ def test_ordinary_training_path_uses_declared_interfaces_only():
 def test_training_loss_acceleration_is_selected_by_gperf():
     used = _internal_imports("fine_tuning/train/finetune.py")
     assert any(_within(name, {"gperf.training"}) for name in used)
-    assert not any(_within(name, {"gperf.liger_exact", "gperf.h01_liger"}) for name in used)
+    assert not any(_within(name, {"gperf.liger_exact", "gperf.liger_flce"}) for name in used)

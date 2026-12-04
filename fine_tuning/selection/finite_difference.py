@@ -31,7 +31,7 @@ import torch
 import torch.nn.functional as F
 
 from .objective import count_labels
-from ..graft.h01_support import PROJECTIONS
+from ..graft.support_format import PROJECTIONS
 
 PROBE_RANKS = (1, 2048, 4096, 8192)  # 1-based ranks within each layer (descending score, lowest-index tie-break)
 DIRECTIONS = 2

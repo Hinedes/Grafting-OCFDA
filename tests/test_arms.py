@@ -19,7 +19,7 @@ from fine_tuning.selection import arms
 from fine_tuning.selection import train_arm
 from fine_tuning.selection.objective import count_labels  # noqa: E402
 from fine_tuning.selection.importance_scorer import score_batches  # noqa: E402
-from fine_tuning.graft.h01_support import canonical_support, read_support, support_sha256  # noqa: E402
+from fine_tuning.graft.support_format import canonical_support, read_support, support_sha256  # noqa: E402
 from fine_tuning.graft.ocfda import generate_supports  # noqa: E402
 
 SHAPE = dict(num_layers=C.LAYERS, hidden_size=C.HIDDEN, intermediate_size=C.INTERMEDIATE)

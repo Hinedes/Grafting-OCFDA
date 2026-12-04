@@ -141,7 +141,7 @@ def _from_checkpoint(files: Mapping[str, str], metadata: Mapping[str, Any]) -> d
 def _from_support(files: Mapping[str, str], metadata: Mapping[str, Any]) -> dict[str, Any]:
     """The support file's own hash, k and geometry (read_support verifies the digest the file carries)."""
 
-    from ..graft.h01_support import read_support, support_sha256
+    from ..graft.support_format import read_support, support_sha256
 
     payload = read_support(files["support_json"])
     digest = support_sha256(payload)
@@ -197,7 +197,7 @@ def _from_scores(files: Mapping[str, str], metadata: Mapping[str, Any]) -> dict[
 def _from_binding(files: Mapping[str, str], metadata: Mapping[str, Any]) -> dict[str, Any]:
     """The manifest binding this support to this arm: the random arm's draw from its seed, and the scored selection."""
 
-    from ..graft.h01_support import read_support
+    from ..graft.support_format import read_support
     from .arms import support_provenance
 
     manifest = _manifest(files)

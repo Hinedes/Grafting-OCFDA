@@ -25,7 +25,7 @@ from ..foundation.hosts import TRUST_REMOTE_CODE
 from .calibration import manifest_sha256, materialize, read_manifest
 from .objective import LIntendedCollator, encode_calibration_examples
 from .importance_scorer import score_batches, select_supports, write_scoring_artifacts
-from ..graft.h01_support import assert_support_matches_model, read_support, support_sha256
+from ..graft.support_format import assert_support_matches_model, read_support, support_sha256
 
 
 def load_examples(path: str) -> list[dict]:

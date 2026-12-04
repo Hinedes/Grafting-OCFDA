@@ -12,7 +12,7 @@ from unittest import mock
 import torch
 from safetensors.torch import save_file
 
-from fine_tuning.graft.h01_support import read_support, support_sha256
+from fine_tuning.graft.support_format import read_support, support_sha256
 from fine_tuning.selection import qualification as A
 from fine_tuning.selection import arms, calibration as cal
 from fine_tuning.selection.calibration import split_identity
@@ -47,7 +47,7 @@ def new_checkpoint(arm="importance", unit="subset_0", split=SPLIT, custody_split
 
 
 def historical():
-    """The shape _validate_h01_metadata admits today (tests/test_h01_legacy): no split, seed, custody or TF32 record."""
+    """The shape _validate_h01_metadata admits today (tests/test_support_paths): no split, seed, custody or TF32 record."""
     return dict(base("importance"), gselect_arm="importance", determinism={"deterministic_algorithms": True},
                 support_provenance={"arm": "importance", "support_sha256": "a" * 64})
 

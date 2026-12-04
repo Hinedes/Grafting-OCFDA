@@ -51,7 +51,7 @@ def trainer_for(loss_head, chunk_mem_const=8):
 
     trainer_cls, kwargs = Trainer, {}
     if loss_head == "liger":
-        from .h01_liger import LigerLossTrainer
+        from .liger_flce import LigerLossTrainer
         trainer_cls = LigerLossTrainer
         kwargs["liger_chunk_mem_const"] = chunk_mem_const
     elif loss_head in ("auto", "exact_chunked"):

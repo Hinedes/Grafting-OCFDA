@@ -41,7 +41,7 @@ from ..selection.calibration import split_identity, split_indices
 from ..selection.qualification import missing_required as h01_missing_required
 from ..selection.objective import LIntendedCollator
 from ..protocol.training_contracts import check_manifest_pin, check_ocfda_request
-from ..graft.h01_support import canonical_support, support_sha256
+from ..graft.support_format import canonical_support, support_sha256
 
 from ..comparators.baselines import SIFT
 from .training_curve_utils import TrainingCurveCallback

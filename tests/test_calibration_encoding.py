@@ -29,7 +29,7 @@ from fine_tuning.selection.objective import (
     encode_calibration_examples,
     generate_prompt,
 )
-from fine_tuning.graft.h01_support import canonical_support, support_sha256
+from fine_tuning.graft.support_format import canonical_support, support_sha256
 from fine_tuning.graft.ocfda import OCFDA_PROJECTIONS
 from fine_tuning.foundation.artifacts import sha256_file
 from fine_tuning.selection.calibration import split_identity
