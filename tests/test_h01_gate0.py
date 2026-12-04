@@ -89,11 +89,20 @@ class CalibrationCustody(unittest.TestCase):
 
     def test_validation_split_record_is_rechecked(self):
         """G6c: the split the pool excludes is re-checked on read and recomputed against the source on use."""
-        for field, value in (("size", 121), ("split_seed", 43), ("indices_sha256", "0" * 64)):
+        for field, value in (("size", 121), ("indices_sha256", "0" * 64)):
             bad = json.loads(json.dumps(self.manifest))
             bad["validation"][field] = value
-            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "validation split record"):
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "not self-consistent"):
                 h01_calibration.check_manifest(bad)
+        # a record naming another seed for the same indices: refused where 120/42 is declared, and on use
+        bad = json.loads(json.dumps(self.manifest))
+        bad["validation"]["split_seed"] = 43
+        h01_calibration.check_manifest(bad)  # self-consistent on its face
+        with self.assertRaisesRegex(ValueError, "declared split is 120/42"):
+            h01_calibration.check_manifest(bad, split=(120, 42))
+        with self.assertRaisesRegex(ValueError, "not train\\(\\)'s split"):
+            h01_calibration.materialize(bad, "subset_2")
+        h01_calibration.check_manifest(self.manifest, split=(120, 42))
         # a self-consistent record of the wrong split: swap one held-out index for one outside pool and split
         forged = json.loads(json.dumps(self.manifest))
         taken = set(forged["units"]["pool"]) | set(forged["validation"]["indices"])
@@ -104,6 +113,20 @@ class CalibrationCustody(unittest.TestCase):
         h01_calibration.check_manifest(forged)
         with self.assertRaisesRegex(ValueError, "not train\\(\\)'s split"):
             h01_calibration.materialize(forged, "subset_2")
+
+    def test_another_declared_split_has_its_own_custody(self):
+        """D3: a protocol declaring another split gets a pool that excludes that split, recorded as such."""
+        other = h01_calibration.build_manifest(val_set_size=200, val_split_seed=7)
+        split = h01_calibration.manifest_split(other)
+        self.assertEqual((split["size"], split["split_seed"]), (200, 7))
+        self.assertEqual(split, h01_calibration.split_identity(h01_calibration.finetune_validation_indices(
+            h01_calibration.DEFAULT_TRAIN_DATA, 200, 7), 200, 7))
+        self.assertFalse(set(other["units"]["pool"]) & set(other["validation"]["indices"]))
+        h01_calibration.check_manifest(other, split=(200, 7))
+        with self.assertRaisesRegex(ValueError, "declared split is 120/42"):
+            h01_calibration.check_manifest(other, split=(120, 42))
+        self.assertEqual(len(h01_calibration.materialize(other, "subset_0")), 170)
+        self.assertNotEqual(split, h01_calibration.manifest_split(self.manifest))
 
 
 class FiniteDifferenceReference(unittest.TestCase):

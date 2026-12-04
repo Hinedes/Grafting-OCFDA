@@ -54,28 +54,53 @@ def unit_sha256(ids: Iterable[int], items: Mapping[str, str]) -> str:
     return _sha256(_canonical([[int(i), items[str(int(i))]] for i in ids]))
 
 
+def split_indices(dataset: Any, val_set_size: int, val_split_seed: int) -> list[int]:
+    """Row indices of ``dataset`` that ``finetune.train()``'s split call holds out (none when the size is 0)."""
+
+    if val_set_size == 0:
+        return []
+    data = dataset.add_column("_gselect_index", list(range(len(dataset))))  # the permutation depends on length and seed
+    split = data.train_test_split(test_size=val_set_size, shuffle=True, seed=val_split_seed)
+    return sorted(int(i) for i in split["test"]["_gselect_index"])
+
+
 def finetune_validation_indices(train_data: str, val_set_size: int = VAL_SET_SIZE,
                                 val_split_seed: int = VAL_SPLIT_SEED) -> list[int]:
     """Source indices of the records ``finetune.train()`` holds out for validation (its own split call)."""
 
     from datasets import load_dataset
 
-    data = load_dataset("json", data_files=train_data)["train"]
-    data = data.add_column("_gselect_index", list(range(len(data))))  # the permutation depends on length and seed
-    split = data.train_test_split(test_size=val_set_size, shuffle=True, seed=val_split_seed)
-    return sorted(int(i) for i in split["test"]["_gselect_index"])
+    return split_indices(load_dataset("json", data_files=train_data)["train"], val_set_size, val_split_seed)
+
+
+def split_identity(indices: Iterable[int], val_set_size: int, val_split_seed: int) -> dict[str, Any]:
+    """The identity of a validation split: its declared size and seed, and the hash of the held-out indices."""
+
+    indices = sorted(int(i) for i in indices)
+    return {"size": int(val_set_size), "split_seed": int(val_split_seed),
+            "indices_sha256": _sha256(_canonical(indices))}
+
+
+def manifest_split(manifest: Mapping[str, Any]) -> dict[str, Any]:
+    """The split a calibration manifest's pool excludes, in ``split_identity`` form."""
+
+    v = manifest["validation"]
+    return {"size": v["size"], "split_seed": v["split_seed"], "indices_sha256": v["indices_sha256"]}
 
 
 def build_manifest(train_data: str = DEFAULT_TRAIN_DATA, dataset_dir: str = DEFAULT_DATASET_DIR,
-                   validation_indices: Iterable[int] | None = None) -> dict[str, Any]:
+                   validation_indices: Iterable[int] | None = None, val_set_size: int = VAL_SET_SIZE,
+                   val_split_seed: int = VAL_SPLIT_SEED) -> dict[str, Any]:
+    """The split defaults to H01's declared 120/42; another protocol passes the split it declares."""
+
     raw = Path(train_data).read_bytes()
     records = json.loads(raw)
     if not isinstance(records, list):
         raise ValueError(f"expected a JSON list in {train_data}")
-    validation = sorted(set(finetune_validation_indices(train_data) if validation_indices is None
-                            else (int(i) for i in validation_indices)))
-    if len(validation) != VAL_SET_SIZE or validation[0] < 0 or validation[-1] >= len(records):
-        raise ValueError(f"expected {VAL_SET_SIZE} validation indices within the source, got {len(validation)}")
+    validation = sorted(set(finetune_validation_indices(train_data, val_set_size, val_split_seed)
+                            if validation_indices is None else (int(i) for i in validation_indices)))
+    if len(validation) != val_set_size or (validation and (validation[0] < 0 or validation[-1] >= len(records))):
+        raise ValueError(f"expected {val_set_size} validation indices within the source, got {len(validation)}")
     excluded = set(validation)
     training_side = [i for i in range(len(records)) if i not in excluded]
     if len(training_side) < POOL_SIZE:
@@ -106,7 +131,7 @@ def build_manifest(train_data: str = DEFAULT_TRAIN_DATA, dataset_dir: str = DEFA
     manifest = {
         "format": CALIBRATION_FORMAT,
         "source": {"path": str(Path(train_data).resolve()), "sha256": _sha256(raw), "records": len(records)},
-        "validation": {"size": VAL_SET_SIZE, "split_seed": VAL_SPLIT_SEED, "indices": validation,
+        "validation": {"size": int(val_set_size), "split_seed": int(val_split_seed), "indices": validation,
                        "indices_sha256": _sha256(_canonical(validation))},
         "heldout_benchmarks": {"dataset_dir": str(Path(dataset_dir).resolve()),
                                "records": {name: len(rs) for name, rs in sorted(heldout.items())}},
@@ -123,8 +148,11 @@ def build_manifest(train_data: str = DEFAULT_TRAIN_DATA, dataset_dir: str = DEFA
 
 
 def check_manifest(manifest: Mapping[str, Any], *, heldout_instructions: set[str] | None = None,
-                   records: list | None = None) -> dict[str, Any]:
-    """Section 6 / risk 9 invariants. Raises on any violation; returns the evidence summary."""
+                   records: list | None = None, split: tuple[int, int] | None = None) -> dict[str, Any]:
+    """Section 6 / risk 9 invariants. Raises on any violation; returns the evidence summary.
+
+    The validation record must be self-consistent; ``split`` = (size, seed), when given, is the split the caller's
+    protocol declares, and the record must be that split."""
 
     units = manifest["units"]
     pool = set(units["pool"])
@@ -142,9 +170,13 @@ def check_manifest(manifest: Mapping[str, Any], *, heldout_instructions: set[str
     if sum(len(p) for p in parts) != POOL_SIZE or set().union(*parts) != pool:
         raise ValueError("subsets, diagnostic and reserve do not partition the pool")
     recorded = manifest["validation"]
-    if (recorded.get("size"), recorded.get("split_seed")) != (VAL_SET_SIZE, VAL_SPLIT_SEED) \
-            or len(validation) != VAL_SET_SIZE or recorded.get("indices_sha256") != _sha256(_canonical(recorded["indices"])):
-        raise ValueError("validation split record does not match H01's split (size, seed, indices hash)")
+    if not isinstance(recorded.get("size"), int) or not isinstance(recorded.get("split_seed"), int) \
+            or len(validation) != recorded["size"] or len(recorded["indices"]) != recorded["size"] \
+            or recorded.get("indices_sha256") != _sha256(_canonical(recorded["indices"])):
+        raise ValueError("validation split record is not self-consistent (size, seed, indices hash)")
+    if split is not None and (recorded["size"], recorded["split_seed"]) != tuple(split):
+        raise ValueError(f"validation split record is {recorded['size']}/{recorded['split_seed']}, "
+                         f"the declared split is {split[0]}/{split[1]}")
     if pool & validation:
         raise ValueError("calibration pool intersects the training validation split")
     if not set(units["fd_probe"]) <= diagnostic:
@@ -174,11 +206,11 @@ def write_manifest(path: str | Path, manifest: Mapping[str, Any]) -> str:
     return manifest_sha256(manifest)
 
 
-def read_manifest(path: str | Path) -> dict[str, Any]:
+def read_manifest(path: str | Path, split: tuple[int, int] | None = None) -> dict[str, Any]:
     manifest = json.loads(Path(path).read_bytes())
     if manifest.get("format") != CALIBRATION_FORMAT:
         raise ValueError(f"unsupported calibration manifest format: {manifest.get('format')!r}")
-    check_manifest(manifest)
+    check_manifest(manifest, split=split)
     return manifest
 
 
@@ -193,7 +225,8 @@ def materialize(manifest: Mapping[str, Any], unit: str, train_data: str | None =
     raw = source.read_bytes()
     if _sha256(raw) != manifest["source"]["sha256"]:
         raise ValueError("calibration source file does not match the manifest hash")
-    if finetune_validation_indices(str(source)) != sorted(manifest["validation"]["indices"]):
+    recorded = manifest["validation"]
+    if finetune_validation_indices(str(source), recorded["size"], recorded["split_seed"]) != sorted(recorded["indices"]):
         raise ValueError("recorded validation indices are not train()'s split of the verified source")
     records = json.loads(raw)
     out = []
