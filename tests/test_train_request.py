@@ -159,6 +159,48 @@ def test_contradictions_and_unsupported_requests_are_refused(host, tmp_path):
         request.resolve_request(model_dir, data, device="cuda")
 
 
+def test_a_run_that_changes_no_graft_parameter_is_not_reported_as_training(host, tmp_path):
+    model_dir, data = host
+    with _cpu_only(), pytest.raises(RuntimeError, match="without changing any Graft parameter"):
+        request.train(model_dir, data, output_dir=str(tmp_path / "g"), steps=1, k=4, max_length=32,
+                      learning_rate=0.0)
+    assert not (tmp_path / "g" / "graft_manifest.json").exists()
+
+
+def test_a_host_tensor_changed_during_training_is_refused(host, tmp_path):
+    from fine_tuning.train import graft_train
+
+    real_loss = graft_train.causal_lm_loss
+
+    def tampering_loss(model, *args, **kwargs):
+        with torch.no_grad():
+            model.get_input_embeddings().weight[0, 0] += 1.0
+        return real_loss(model, *args, **kwargs)
+
+    model_dir, data = host
+    with _cpu_only(), mock.patch.object(graft_train, "causal_lm_loss", tampering_loss), \
+            pytest.raises(RuntimeError, match="Pretrained host tensors changed"):
+        request.train(model_dir, data, output_dir=str(tmp_path / "g"), steps=1, k=4, max_length=32)
+    assert not (tmp_path / "g" / "graft_manifest.json").exists()
+
+
+def test_graft_construction_refuses_a_graft_that_is_not_initially_zero(host, tmp_path):
+    from fine_tuning.graft import ocfda
+
+    real_attach = ocfda.get_ocfda_model
+
+    def nonzero_attach(model, **kwargs):
+        model = real_attach(model, **kwargs)
+        with torch.no_grad():
+            model.ocfda_wrappers[0].graft_delta.fill_(1.0)
+        return model
+
+    model_dir, data = host
+    with _cpu_only(), mock.patch.object(ocfda, "get_ocfda_model", nonzero_attach), \
+            pytest.raises(RuntimeError, match="Zero-delta check"):
+        request.train(model_dir, data, output_dir=str(tmp_path / "g"), steps=1, k=4, max_length=32)
+
+
 def test_cpu_policy_refuses_a_large_host_unless_cpu_is_explicit():
     with _cpu_only():
         with pytest.raises(RuntimeError, match="automatic CPU limit"):
