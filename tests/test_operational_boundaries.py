@@ -27,21 +27,26 @@ def _internal_imports(path: str) -> set[str]:
         if isinstance(node, ast.ImportFrom) and node.level:
             base = package.split(".")[: len(package.split(".")) - (node.level - 1)]
             module = ".".join(base + ([node.module] if node.module else []))
-            names = [module] if node.module else [f"{module}.{alias.name}" for alias in node.names]
-            found.update(name.removeprefix("fine_tuning.") for name in names)
-        elif isinstance(node, (ast.Import, ast.ImportFrom)) and not getattr(node, "level", 0):
-            modules = [a.name for a in node.names] if isinstance(node, ast.Import) else [node.module or ""]
-            found.update(m.removeprefix("fine_tuning.") for m in modules if m.startswith("fine_tuning"))
+            # every imported name, so `from pkg import module` is seen as pkg.module, not as pkg
+            found.update(f"{module}.{alias.name}".removeprefix("fine_tuning.") for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("fine_tuning"):
+            found.update(f"{node.module}.{a.name}".removeprefix("fine_tuning.") for a in node.names)
+        elif isinstance(node, ast.Import):
+            found.update(a.name.removeprefix("fine_tuning.") for a in node.names if a.name.startswith("fine_tuning"))
     return found
+
+
+def _within(name: str, interfaces) -> bool:
+    return any(name == i or name.startswith(i + ".") for i in interfaces)
 
 
 def test_ordinary_training_path_uses_declared_interfaces_only():
     for path, allowed in ALLOWED.items():
-        used = _internal_imports(path)
-        assert used <= allowed, f"{path} reaches {sorted(used - allowed)} outside its declared Connections"
+        outside = sorted(name for name in _internal_imports(path) if not _within(name, allowed))
+        assert not outside, f"{path} reaches {outside} outside its declared Connections"
 
 
 def test_training_loss_acceleration_is_selected_by_gperf():
     used = _internal_imports("fine_tuning/train/finetune.py")
-    assert "gperf.training" in used
-    assert "gperf.liger_exact" not in used and "gperf.h01_liger" not in used
+    assert any(_within(name, {"gperf.training"}) for name in used)
+    assert not any(_within(name, {"gperf.liger_exact", "gperf.h01_liger"}) for name in used)
