@@ -134,6 +134,21 @@ class FiniteDifferenceReference(unittest.TestCase):
         self.assertLess(abs(f64 - ref), 1e-13)
         self.assertLess(abs(f64 - lib), 1e-6)  # the library loss upcasts logits to float32
 
+    def test_objective_over_micro_batches_is_the_scorers(self):
+        batches = [C.make_batch(rows) for rows in C.RAW_BATCHES]
+        total = sum(count_labels(b["labels"]) for b in batches)
+        with h01_fd.native_precision_rmsnorm():
+            whole = h01_fd.objective(self.host, batches, total)
+            first = h01_fd.objective(self.host, batches[:1], total)
+            ref = C.objective64(self.host, batches, total).item()
+            result = score_batches(self.host, batches, dtype=torch.float64, retain_channels={1: [4]}, **SHAPE)
+            probe = h01_fd.probe_directions({1: [4]}, C.HIDDEN, directions=1)[0]
+            fd = h01_fd.finite_differences(self.host, batches, [probe], (1e-4, 5e-5), mode="float64")[0]
+        self.assertLess(abs(whole - ref), 1e-13)
+        self.assertGreater(abs(whole - first), 1e-3)  # both micro-batches count, under one global denominator
+        ug = h01_fd.directional_derivative(result.retained, probe)
+        self.assertLess(abs(fd[5e-5] - ug) / abs(ug), 1e-6)
+
     def test_fp64_finite_differences_validate_the_scorer(self):
         with h01_fd.native_precision_rmsnorm():
             result = score_batches(self.host, [self.batch], dtype=torch.float64,

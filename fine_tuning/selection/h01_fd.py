@@ -123,32 +123,44 @@ def group_perturbation(model: Any, probe: Mapping[str, Any], eps: float):
             handle.remove()
 
 
-@torch.no_grad()
-def objective(model: Any, batch: Mapping[str, torch.Tensor], total: int, *, mode: str = "float64",
-              chunk_rows: int = 512) -> float:
-    """``float64``: chunked float64 CE sum over shifted labels / total. ``library``: the model's own loss (production)."""
+def _as_batches(batches: Any) -> list:
+    return [batches] if isinstance(batches, Mapping) else list(batches)
 
-    device = next(model.parameters()).device
-    ids, mask, labels = (batch[k].to(device) for k in ("input_ids", "attention_mask", "labels"))
-    if mode == "library":
-        return float(model(input_ids=ids, attention_mask=mask, labels=labels, num_items_in_batch=total).loss)
-    if mode != "float64":
+
+@torch.no_grad()
+def objective(model: Any, batches: Any, total: int, *, mode: str = "float64", chunk_rows: int = 512) -> float:
+    """The scorer's objective over the same micro-batches: sum of CE over shifted labels / ``total``.
+
+    ``float64``: chunked float64 cross-entropy. ``library``: the model's own loss (production) per micro-batch with
+    ``num_items_in_batch=total``, summed exactly as the scorer accumulates it."""
+
+    if mode not in ("float64", "library"):
         raise ValueError(f"mode must be 'float64' or 'library', got {mode!r}")
-    hidden = model.model(input_ids=ids, attention_mask=mask, use_cache=False).last_hidden_state[:, :-1]
-    target = labels[:, 1:]
-    valid = target != -100
-    hidden, target = hidden[valid], target[valid]
+    device = next(model.parameters()).device
+    if mode == "library":
+        value = 0.0
+        for batch in _as_batches(batches):
+            ids, mask, labels = (batch[k].to(device) for k in ("input_ids", "attention_mask", "labels"))
+            value += float(model(input_ids=ids, attention_mask=mask, labels=labels, num_items_in_batch=total).loss)
+        return value
     weight = model.lm_head.weight.to(torch.float64)
     total_ce = torch.zeros((), dtype=torch.float64, device=device)
-    for start in range(0, hidden.shape[0], chunk_rows):
-        logits = hidden[start:start + chunk_rows].to(torch.float64) @ weight.T
-        total_ce += F.cross_entropy(logits, target[start:start + chunk_rows], reduction="sum")
+    for batch in _as_batches(batches):
+        ids, mask, labels = (batch[k].to(device) for k in ("input_ids", "attention_mask", "labels"))
+        hidden = model.model(input_ids=ids, attention_mask=mask, use_cache=False).last_hidden_state[:, :-1]
+        target = labels[:, 1:]
+        valid = target != -100
+        hidden, target = hidden[valid], target[valid]
+        for start in range(0, hidden.shape[0], chunk_rows):
+            logits = hidden[start:start + chunk_rows].to(torch.float64) @ weight.T
+            total_ce += F.cross_entropy(logits, target[start:start + chunk_rows], reduction="sum")
     return float(total_ce) / total
 
 
-def finite_differences(model: Any, batch: Mapping[str, torch.Tensor], probes: list, eps_grid: Iterable[float], *,
+def finite_differences(model: Any, batches: Any, probes: list, eps_grid: Iterable[float], *,
                        mode: str, chunk_rows: int = 512, log=None) -> list[dict[float, float]]:
-    total = count_labels(batch["labels"])
+    batch = _as_batches(batches)
+    total = sum(count_labels(b["labels"]) for b in batch)
     out = []
     for i, probe in enumerate(probes):
         d = {}
@@ -227,6 +239,8 @@ def main() -> None:
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--chunk-rows", type=int, default=512)
+    parser.add_argument("--micro-batch", type=int, default=4,
+                        help="items per scorer/objective micro-batch; 4 keeps the FP32 replica scorer within 16 GiB")
     parser.add_argument("--max-probes", type=int, default=0, help="debug only: limit the probe count")
     args = parser.parse_args()
 
@@ -249,10 +263,13 @@ def main() -> None:
     tok.pad_token_id, tok.padding_side = 0, "left"
     examples = materialize(manifest, args.unit)
     coll = LIntendedCollator(DataCollatorForSeq2Seq(tok, pad_to_multiple_of=8, return_tensors="pt", padding=True))
-    batch = coll(encode_calibration_examples(tok, examples, max_length=256))
+    encoded = encode_calibration_examples(tok, examples, max_length=256)
+    batch = [coll(encoded[i:i + args.micro_batch]) for i in range(0, len(encoded), args.micro_batch)]
     custody = {"calibration_manifest_sha256": manifest_sha256(manifest), "unit": args.unit,
-               "unit_sha256": manifest["unit_sha256"][args.unit], "batch_shape": list(batch["input_ids"].shape),
-               "total_tokens": count_labels(batch["labels"])}
+               "unit_sha256": manifest["unit_sha256"][args.unit],
+               "micro_batch_shapes": [list(b["input_ids"].shape) for b in batch],
+               "total_tokens": sum(count_labels(b["labels"]) for b in batch)}
+    largest = max(batch, key=lambda b: b["input_ids"].numel())["input_ids"].shape
     config = AutoConfig.from_pretrained(args.model, local_files_only=True, **rev)
     shape = dict(num_layers=config.num_hidden_layers, hidden_size=config.hidden_size,
                  intermediate_size=config.intermediate_size)
@@ -269,18 +286,17 @@ def main() -> None:
 
     report: dict[str, Any] = {"phase": args.phase, "custody": custody}
     if args.phase == "estimate":
-        report["fp64_memory_estimate"] = memory_estimate(config, batch_size=batch["input_ids"].shape[0],
-                                                         seq_len=batch["input_ids"].shape[1],
+        report["fp64_memory_estimate"] = memory_estimate(config, batch_size=largest[0], seq_len=largest[1],
                                                          chunk_rows=args.chunk_rows)
     elif args.phase in ("fp32", "bf16"):
         dtype = torch.float32 if args.phase == "fp32" else torch.bfloat16
         model = load(dtype)
         if args.phase == "fp32":
-            result = score_batches(model, [batch], device=args.device, retain_channels=probe_channels, **shape)
+            result = score_batches(model, batch, device=args.device, retain_channels=probe_channels, **shape)
         else:
             channels = {int(k): v for k, v in json.loads((out_dir / "probes.json").read_text())["channels"].items()}
-            result = score_batches(model, [batch], device=args.device, retain_channels=channels, **shape)
-            again = score_batches(model, [batch], device=args.device, retain_channels=channels, **shape)
+            result = score_batches(model, batch, device=args.device, retain_channels=channels, **shape)
+            again = score_batches(model, batch, device=args.device, retain_channels=channels, **shape)
             report["bf16_scorer_bitwise_deterministic"] = bool(torch.equal(result.scores, again.scores))
         tag = args.phase
         torch.save(result.scores, out_dir / f"scores_{tag}.pt")
@@ -318,8 +334,7 @@ def main() -> None:
         channels = {int(k): v for k, v in json.loads((out_dir / "probes.json").read_text())["channels"].items()}
         probes = probe_directions(channels, shape["hidden_size"])[: args.max_probes or None]
         ug = [directional_derivative(retained32, p) for p in probes]
-        report["fp64_memory_estimate"] = memory_estimate(config, batch_size=batch["input_ids"].shape[0],
-                                                         seq_len=batch["input_ids"].shape[1],
+        report["fp64_memory_estimate"] = memory_estimate(config, batch_size=largest[0], seq_len=largest[1],
                                                          chunk_rows=args.chunk_rows)
         with native_precision_rmsnorm():
             model = load(torch.float64)
