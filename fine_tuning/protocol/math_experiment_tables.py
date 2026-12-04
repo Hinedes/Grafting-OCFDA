@@ -27,6 +27,7 @@ sys.path.insert(1, REPO_DIR)
 from ..evaluation.evaluate import eval_model  # noqa: E402
 from ..train.finetune import train  # noqa: E402
 from ..graft.ocfda import OCFDA_DEFAULT_K, OCFDA_PROJECTIONS
+from .b1_constants import B1_PROTOCOL
 from ..evaluation.parallel_eval import evaluate_checkpoint_parallel  # noqa: E402
 
 
@@ -830,6 +831,7 @@ def train_one_run(args, spec: RunSpec, budget_plan: dict, target_modules: List[s
             support_seed=spec.support_seed if spec.support_seed is not None else 0,
             ocfda_geometry=mask_choice,
             ocfda_k=getattr(args, "ocfda_k", OCFDA_DEFAULT_K),
+            protocol=B1_PROTOCOL,  # this driver's OCFDA runs are B1 runs; the protocol is declared, not defaulted
         )
     training_curve_dir = getattr(args, "training_curve_dir", "")
     if training_curve_dir:

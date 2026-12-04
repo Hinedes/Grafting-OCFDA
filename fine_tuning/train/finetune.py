@@ -160,7 +160,7 @@ def train(
         # H01 opt-in params (defaults preserve the historical B1 path)
         supports: Optional[Mapping[str, Mapping[str, Iterable[int]]]] = None,
         l_intended: bool = False,
-        protocol: Optional[str] = "B1-OCFDA",
+        protocol: Optional[str] = None,  # a declared scientific protocol (B1-OCFDA, H01-GSELECT); none by default
         use_liger_loss: bool = False,
         liger_chunk_mem_const: int = 8,
         ocfda_fast_path: bool = False,

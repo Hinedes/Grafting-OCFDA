@@ -49,7 +49,9 @@ class H01LegacyTests(unittest.TestCase):
         signature = inspect.signature(train)
         self.assertIs(signature.parameters["l_intended"].default, False)
         self.assertIsNone(signature.parameters["supports"].default)
-        self.assertEqual(signature.parameters["protocol"].default, "B1-OCFDA")
+        # corrected (owner section 3): train() carries no protocol by default; B1 is preserved because its driver
+        # declares it (test_experiment_config.test_driver_declares_b1_for_its_ocfda_runs)
+        self.assertIsNone(signature.parameters["protocol"].default)
         self.assertEqual(signature.parameters["support_seed"].default, 0)
 
     def test_seeded_support_path_unchanged(self):

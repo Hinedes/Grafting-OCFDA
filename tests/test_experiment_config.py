@@ -128,3 +128,17 @@ def test_unified_runner_only_passes_supported_arguments_to_rosa(monkeypatch, tmp
     assert "lora_params_ratio" not in captured
     assert "random_indices" not in captured
     assert captured["adapter_name"] == "rosa"
+
+
+def test_driver_declares_b1_for_its_ocfda_runs(monkeypatch, tmp_path) -> None:
+    """The math driver's OCFDA runs are B1 runs: it declares the protocol rather than relying on a train() default."""
+
+    captured = {}
+    monkeypatch.setattr("fine_tuning.protocol.math_experiment_tables.train",
+                        lambda **kwargs: (captured.update(kwargs), (None, None))[1])
+    monkeypatch.setattr(sys, "argv", ["supertuning-math", "--methods", "ocfda-aligned", "--lrs", "5e-4",
+                                      "--checkpoint_dir", str(tmp_path), "--artifact_manifest_path", "m.json"])
+    args = parse_args()
+    spec = RunSpec(seed=0, model="example/model", lora_r=8, lr=5e-4, method="ocfda-aligned", support_seed=1001)
+    train_one_run(args, spec, budget_plan={"train_sparse_rate": 0.01, "train_lora_r": 4}, target_modules=["q_proj"])
+    assert captured["adapter_name"] == "ocfda" and captured["protocol"] == "B1-OCFDA"

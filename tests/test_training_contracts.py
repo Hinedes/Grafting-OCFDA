@@ -19,7 +19,7 @@ K_IS_57 = "B1 OCFDA fixes k=57"
 NOT_A_B1_MANIFEST = "B1 OCFDA requires a B1 artifact manifest"
 MODEL_PIN = "B1 OCFDA training arguments do not match the artifact manifest model pin"
 
-B1 = dict(adapter_name="ocfda", optimizer_name="adamw", weight_decay=0.0, ocfda_k=57)
+B1 = dict(adapter_name="ocfda", optimizer_name="adamw", weight_decay=0.0, ocfda_k=57, protocol="B1-OCFDA")
 B1_MANIFEST = {"protocol": "B1-OCFDA", "model": "m", "model_revision": "r", "tokenizer_revision": "r"}
 
 
@@ -55,7 +55,7 @@ class TrainingContractTests(unittest.TestCase):
                 return "reached_load"
         return "finished"
 
-    def test_default_protocol_holds_ocfda_to_the_b1_request(self):
+    def test_declared_b1_protocol_holds_ocfda_to_the_b1_request(self):
         cases = [(MANIFEST_REQUIRED, {}),
                  (ADAMW_AND_WEIGHT_DECAY, dict(artifact_manifest_path=self.manifest, optimizer_name="adam")),
                  (ADAMW_AND_WEIGHT_DECAY, dict(artifact_manifest_path=self.manifest, weight_decay=0.01)),
@@ -65,7 +65,7 @@ class TrainingContractTests(unittest.TestCase):
                 self.train_reaches_load(**dict(B1, **override))
             self.assertEqual(str(caught.exception), message)
 
-    def test_default_protocol_holds_the_manifest_to_the_b1_pin(self):
+    def test_declared_b1_protocol_holds_the_manifest_to_the_b1_pin(self):
         other_model = self.write_manifest("other.json", dict(B1_MANIFEST, model="other"))
         foreign = self.write_manifest("foreign.json", dict(B1_MANIFEST, protocol="X"))
         cases = [(MODEL_PIN, other_model), (NOT_A_B1_MANIFEST, foreign)]
@@ -80,6 +80,10 @@ class TrainingContractTests(unittest.TestCase):
             self.train_reaches_load(adapter_name="ocfda", protocol=None, ocfda_k=16, optimizer_name="adam"),
             "reached_load",
         )
+
+    def test_an_omitted_protocol_is_no_protocol(self):
+        self.assertEqual(self.train_reaches_load(adapter_name="ocfda", ocfda_k=16, optimizer_name="adam"),
+                         "reached_load")
 
 
 class DirectContractCallTests(unittest.TestCase):
