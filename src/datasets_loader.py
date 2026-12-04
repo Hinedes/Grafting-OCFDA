@@ -170,7 +170,8 @@ def get_loaders(name, nsamples=128, seed=0, seqlen=2048, tokenizer=None):
     if os.path.exists(full_cache_dir):
         print(f"Loading calibration cache: {full_cache_dir}")
         train_loader = torch.load(full_cache_dir_train, weights_only=True)
-        test_loader = torch.load(full_cache_dir_test, weights_only=False)
+        with torch.serialization.safe_globals([TokenizerWrapper]):
+            test_loader = torch.load(full_cache_dir_test, weights_only=True)
     else:
         print(f"Building calibration cache: {full_cache_dir}")
         match name:
