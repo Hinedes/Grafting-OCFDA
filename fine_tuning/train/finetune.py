@@ -36,8 +36,8 @@ from ..gperf.training import LOSS_HEADS, loss_head_report as _loss_head_report, 
 
 from ..graft.graft_artifact import save_graft
 
+from ..selection.arm_record import _h01_determinism, _h01_metadata, _h01_validation_split
 from ..selection.arms import ARMS as GSELECT_ARMS, check_record as check_gselect_record, random_support
-from ..selection.calibration import split_identity, split_indices
 from ..selection.qualification import missing_required as h01_missing_required
 from ..selection.objective import LIntendedCollator
 from ..protocol.training_contracts import check_manifest_pin, check_ocfda_request
@@ -785,46 +785,6 @@ def train(
             json.dump(ocfda_ownership, ownership_file, indent=2, sort_keys=True)
 
     return model, tokenizer
-
-
-def _h01_validation_split(dataset: Any, data_path: str, val_set_size: int, val_split_seed: int, gselect_arm: str,
-                          support_provenance: Mapping[str, Any]) -> dict:
-    """Identity of the split train() is about to hold out. A scored arm's calibration pool excludes one split of one
-    source file; the run must hold out that same split of that same file, whatever split its protocol declares."""
-
-    validation_split = split_identity(split_indices(dataset, val_set_size, val_split_seed), val_set_size,
-                                      val_split_seed)
-    if gselect_arm != "random":
-        custody = support_provenance["calibration"]
-        if dict(custody["validation"]) != validation_split:
-            raise ValueError(f"the training split {validation_split} does not correspond to the calibration custody's "
-                             f"split {dict(custody['validation'])}")
-        if not os.path.isfile(data_path) or sha256_file(data_path) != custody["source_sha256"]:
-            raise ValueError("the training data is not the source file the calibration custody names")
-    return validation_split
-
-
-def _h01_metadata(gselect_arm: str, support_provenance: Mapping[str, Any], determinism: Mapping[str, Any],
-                  validation_split: Mapping[str, Any], admissible_calibration_units: Optional[list]) -> dict:
-    """The H01-specific part of checkpoint metadata (the rest is shared with every OCFDA run)."""
-
-    return {"gselect_arm": gselect_arm, "support_provenance": dict(support_provenance),
-            "determinism": dict(determinism), "validation_split": dict(validation_split),
-            "admissible_calibration_units": admissible_calibration_units}
-
-
-def _h01_determinism() -> dict:
-    """G-SELECT training policy (Revision 4 D7): deterministic algorithms on, TF32 off, cuBLAS workspace pinned.
-
-    Set before the model is loaded (no cuBLAS handle exists yet); the B1 path never calls this. Returns the record kept
-    in checkpoint metadata."""
-
-    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
-    torch.use_deterministic_algorithms(True)
-    torch.backends.cuda.matmul.allow_tf32 = False
-    torch.backends.cudnn.allow_tf32 = False
-    return {"deterministic_algorithms": True, "warn_only": False, "cuda_matmul_tf32": False, "cudnn_tf32": False,
-            "cublas_workspace_config": os.environ["CUBLAS_WORKSPACE_CONFIG"]}
 
 
 class _SessionStart(transformers.TrainerCallback):
