@@ -20,6 +20,7 @@ from ..foundation.artifacts import sha256_file, sha256_tree
 from ..graft.graft_artifact import load_graft
 from ..graft.h01_support import canonical_support, support_sha256
 from ..graft.ocfda import get_ocfda_model
+from ..selection.h01_arms import ARMS as H01_ARMS
 from ..protocol.b1_constants import (
     B1_PROTOCOL,
     H01_PROTOCOL,
@@ -34,7 +35,6 @@ from ..protocol.b1_constants import (
 )
 
 METADATA_NAME = "supertuning_config.json"
-H01_ARMS = ("importance", "random", "low")  # fine_tuning.h01_arms.ARMS
 
 
 def _validate_b1_provenance(
