@@ -21,6 +21,7 @@ sys.path.insert(0, str(REPO))
 from transformers import AutoTokenizer, DataCollatorForSeq2Seq, LlamaConfig, LlamaForCausalLM
 
 import fine_tuning.train.finetune as finetune
+import fine_tuning.gperf.training as gperf_training  # G-PERF selects the Trainer for the eager head
 from fine_tuning.protocol.h01_objective import (
     LIntendedCollator,
     count_labels,
@@ -140,7 +141,7 @@ class TrainPipelineTests(unittest.TestCase):
             seed=0,
         )
         kwargs.update(overrides)
-        with mock.patch.object(finetune, "Trainer", FakeTrainer):
+        with mock.patch.object(gperf_training, "Trainer", FakeTrainer):
             try:
                 finetune.train(**kwargs)
             except _Captured:
@@ -297,7 +298,7 @@ class TrainPipelineTests(unittest.TestCase):
                   "calibration": {"manifest_sha256": "m", "unit": "pool", "unit_sha256": "u",
                                   "validation": split_identity([], 0, 42),
                                   "source_sha256": sha256_file(str(self.data_path))}}
-        with mock.patch.object(finetune, "Trainer", NoStepTrainer), \
+        with mock.patch.object(gperf_training, "Trainer", NoStepTrainer), \
                 mock.patch.object(finetune, "_h01_determinism", lambda: {
                     "deterministic_algorithms": True, "warn_only": False, "cuda_matmul_tf32": False,
                     "cudnn_tf32": False, "cublas_workspace_config": ":4096:8"}):

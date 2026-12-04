@@ -3,9 +3,7 @@
 
 import json
 import os
-import subprocess
 import warnings
-from collections import Counter
 from hashlib import sha256
 from importlib.metadata import version
 from typing import Any, Iterable, List, Mapping, Optional
@@ -15,7 +13,7 @@ import torch
 import transformers
 from datasets import load_dataset
 from peft import LoraConfig, get_peft_model, get_peft_model_state_dict
-from transformers import AutoModelForCausalLM, AutoTokenizer, Trainer
+from transformers import AutoModelForCausalLM, AutoTokenizer
 from transformers.trainer_utils import get_last_checkpoint
 from ..foundation.hosts import TRUST_REMOTE_CODE
 
@@ -29,14 +27,12 @@ from ..foundation.artifacts import sha256_file
 
 from ..graft.ocfda import (
     OCFDA_PROJECTIONS,
-    get_ocfda_model,
+    establish_graft,
     get_ocfda_model_state_dict,
-    host_tensor_hashes,
-    verify_host_tensor_hashes,
-    verify_ocfda_detach,
+    graft_ownership_report,
     verify_optimizer_ownership,
-    verify_zero_graft_noop,
 )
+from ..gperf.training import LOSS_HEADS, loss_head_report as _loss_head_report, stats_snapshot, trainer_for
 
 from ..graft.graft_artifact import save_graft
 
@@ -438,9 +434,6 @@ def train(
         model.gradient_checkpointing_enable()
 
     ocfda_host_hashes = None
-    if adapter_name == "ocfda":
-        ocfda_host_hashes = host_tensor_hashes(model)
-
     if adapter_name == "lora":
         config = LoraConfig(
             r=lora_r,
@@ -496,7 +489,7 @@ def train(
             calibration_seed=calibration_seed,
         )
     elif adapter_name == "ocfda":
-        model = get_ocfda_model(
+        model, ocfda_host_hashes = establish_graft(  # GRAFT: host hashes, OCFDA attach, zero-Graft no-op
             model,
             geometry=ocfda_geometry,
             support_seed=support_seed,
@@ -505,7 +498,6 @@ def train(
             verify_supports_against_seed=supports is None,
             fast_path=ocfda_fast_path,
         )
-        verify_zero_graft_noop(model)
         if protocol == "H01-GSELECT":  # the trained support must be the one the provenance names
             body = getattr(model, "model", None)
             resolved = canonical_support(model.ocfda_supports, num_layers=len(body.layers),
@@ -601,15 +593,7 @@ def train(
     if l_intended:
         data_collator = LIntendedCollator(data_collator)
 
-    trainer_cls = Trainer
-    trainer_kwargs = {}
-    if loss_head == "liger":
-        from .h01_liger import LigerLossTrainer
-        trainer_cls = LigerLossTrainer
-        trainer_kwargs["liger_chunk_mem_const"] = liger_chunk_mem_const
-    elif loss_head in ("auto", "exact_chunked"):
-        trainer_cls = _exact_head().ExactChunkedLossTrainer
-        trainer_kwargs.update(chunk_mem_const=liger_chunk_mem_const, require_validated=loss_head == "auto")
+    trainer_cls, trainer_kwargs = trainer_for(loss_head, liger_chunk_mem_const)  # G-PERF selects the executing head
 
     trainer = trainer_cls(
         model=model,
@@ -677,25 +661,20 @@ def train(
     checkpoint = resume_from_checkpoint
     if load_from_checkpoints and checkpoint is None:
         checkpoint = last_checkpoint
-    head_stats0 = Counter(_exact_head().STATS)
+    head_stats0 = stats_snapshot()
     session_start = _SessionStart()
     trainer.add_callback(session_start)
     trainer.train(resume_from_checkpoint=checkpoint)
     session = {"resumed_from_checkpoint": checkpoint, "start_global_step": session_start.global_step,
                "end_global_step": trainer.state.global_step}
-    loss_head_report = _loss_head_report(loss_head, Counter(_exact_head().STATS) - head_stats0, liger_chunk_mem_const,
+    loss_head_report = _loss_head_report(loss_head, stats_snapshot() - head_stats0, liger_chunk_mem_const,
                                          session)
     model.loss_head_report = loss_head_report
     print("loss head:", json.dumps(loss_head_report, sort_keys=True))
 
     ocfda_ownership = None
     if adapter_name == "ocfda":
-        host_report = verify_host_tensor_hashes(model, ocfda_host_hashes)
-        ocfda_ownership = {
-            "host": host_report,
-            "detach": verify_ocfda_detach(model, ocfda_host_hashes, host_report=host_report),
-            "optimizer": verify_optimizer_ownership(optimizer, model),
-        }
+        ocfda_ownership = graft_ownership_report(model, optimizer, ocfda_host_hashes)  # GRAFT ownership contract
         model.ocfda_ownership_report = ocfda_ownership
 
     if save_model and not int(os.environ.get("LOCAL_RANK", 0)):
@@ -808,9 +787,6 @@ def train(
     return model, tokenizer
 
 
-LOSS_HEADS = ("auto", "eager", "exact_chunked", "liger")
-
-
 def _h01_validation_split(dataset: Any, data_path: str, val_set_size: int, val_split_seed: int, gselect_arm: str,
                           support_provenance: Mapping[str, Any]) -> dict:
     """Identity of the split train() is about to hold out. A scored arm's calibration pool excludes one split of one
@@ -851,26 +827,6 @@ def _h01_determinism() -> dict:
             "cublas_workspace_config": os.environ["CUBLAS_WORKSPACE_CONFIG"]}
 
 
-def _exact_head():
-    from . import liger_exact
-    return liger_exact
-
-
-def _source_revision() -> dict:
-    here = os.path.dirname(os.path.abspath(__file__))
-    rev = {"liger_exact_sha256": sha256_file(_exact_head().__file__)}
-    try:
-        rev["git_commit"] = subprocess.check_output(
-            ["git", "rev-parse", "HEAD"], cwd=here, text=True, stderr=subprocess.DEVNULL
-        ).strip()
-        rev["git_dirty"] = bool(subprocess.check_output(
-            ["git", "status", "--porcelain", "--untracked-files=no"], cwd=here, text=True, stderr=subprocess.DEVNULL
-        ).strip())
-    except (OSError, subprocess.CalledProcessError):
-        rev["git_commit"] = None
-    return rev
-
-
 class _SessionStart(transformers.TrainerCallback):
     """Records the global step this training session starts at (on_train_begin runs after a resumed state loads).
     Not an ExportableState, so it adds nothing to checkpoints."""
@@ -879,34 +835,6 @@ class _SessionStart(transformers.TrainerCallback):
 
     def on_train_begin(self, args, state, control, **kwargs):
         self.global_step = state.global_step
-
-
-def _loss_head_report(requested, stats, chunk_mem_const, session=None) -> dict:
-    """Requested vs actual training loss head for this training session only (one train() call, the global steps
-    in session): actual, training_calls, fallback_reasons, eval_loss_calls_eager and backward count this process's
-    calls. A resumed run's earlier sessions are not included; the counters are deliberately not checkpointed."""
-    report = {"requested": requested, "scope": "training_session", "session": session,
-              "chunk_mem_const": int(chunk_mem_const), "source": _source_revision()}
-    if requested in ("eager", "liger"):
-        report.update(actual=requested, fallback_reasons={},
-                      exactness="non-exact legacy diagnostic (Liger FLCE)" if requested == "liger"
-                      else "reference (HF eager)")
-        return report
-    exact = stats["exact_head"]
-    fallbacks = {k.split(":", 1)[1]: v for k, v in stats.items() if k.startswith("fallback:")}
-    eval_calls = fallbacks.pop("not_training", 0)
-    actual = "exact_chunked" if exact and not fallbacks else "eager" if fallbacks and not exact else (
-        "mixed" if exact else "none")
-    report.update(
-        actual=actual, training_calls={"exact_chunked": exact, "eager": sum(fallbacks.values())},
-        fallback_reasons=fallbacks, eval_loss_calls_eager=eval_calls,
-        backward={"precomputed": stats["backward_precomputed"], "recomputed": stats["backward_recomputed"]},
-        exactness="bitwise HF-eager-equal inside the validated envelope; eager fallback outside it"
-        if requested == "auto" else "structural guards only; validated envelope not enforced (qualification mode)",
-        envelope={" | ".join(map(str, k)): {"max_batch": v[0], "max_seq_len": v[1], "seq_multiple": v[2]}
-                  for k, v in _exact_head().VALIDATED.items()},
-    )
-    return report
 
 
 def generate_prompt(data_point):
