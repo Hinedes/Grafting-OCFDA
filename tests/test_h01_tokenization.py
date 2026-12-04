@@ -259,7 +259,10 @@ class TrainPipelineTests(unittest.TestCase):
             protocol="H01-GSELECT",
             method_name="h01-importance",
             gselect_arm="importance",
-            support_provenance={"arm": "importance", "support_sha256": support_sha256(payload)},
+            support_provenance={"arm": "importance", "support_sha256": support_sha256(payload),
+                                "support_manifest_format": "h01-score-manifest-v1", "scores_verified": True,
+                                "calibration": {"manifest_sha256": "m", "unit": "subset_0", "unit_sha256": "u"}},
+            bf16=True,
         )
         self._check_masking_collator(captured)
 

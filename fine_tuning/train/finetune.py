@@ -40,7 +40,7 @@ from ..graft.ocfda import (
 
 from ..graft.graft_artifact import save_graft
 
-from ..selection.h01_arms import ARMS as GSELECT_ARMS
+from ..selection.h01_arms import ARMS as GSELECT_ARMS, check_record as check_gselect_record, random_support
 from ..protocol.h01_objective import LIntendedCollator
 from ..graft.h01_support import canonical_support, support_sha256
 
@@ -192,6 +192,9 @@ def train(
         if not isinstance(support_provenance, Mapping) or support_provenance.get("arm") != gselect_arm \
                 or not support_provenance.get("support_sha256"):
             raise ValueError("H01-GSELECT requires support provenance for the declared arm")
+        check_gselect_record(gselect_arm, support_provenance)
+        if ocfda_geometry != "aligned" or bf16 is not True:  # what H01 checkpoint admission requires at load
+            raise ValueError("H01-GSELECT requires ocfda_geometry='aligned' and bf16=True")
     elif supports is not None or l_intended or gselect_arm is not None or support_provenance is not None:
         raise ValueError("explicit supports / l_intended / arm provenance require protocol='H01-GSELECT'")
     determinism = _h01_determinism() if protocol == "H01-GSELECT" else None
@@ -501,6 +504,12 @@ def train(
                                          geometry=ocfda_geometry)
             if support_sha256(resolved) != support_provenance["support_sha256"]:
                 raise ValueError("explicit supports do not match the support named by their provenance")
+            if gselect_arm == "random":  # the random arm is OCFDA's own draw for the recorded seed
+                drawn, _ = random_support(support_provenance["seed"], num_layers=len(body.layers),
+                                          hidden_size=int(model.config.hidden_size),
+                                          intermediate_size=int(model.config.intermediate_size), k=int(ocfda_k))
+                if support_sha256(drawn) != support_sha256(resolved):
+                    raise ValueError("the random-arm support is not OCFDA's draw for its recorded seed")
     elif adapter_name == "no":
         pass
 

@@ -180,8 +180,9 @@ class TrainingDeterminismAndArmValidation(unittest.TestCase):
     def h01(self, **override):
         kwargs = dict(adapter_name="ocfda", protocol="H01-GSELECT", supports=self.SUPPORTS, l_intended=True,
                       support_seed=None, method_name="h01-random", gselect_arm="random",
-                      support_provenance={"arm": "random", "support_sha256": "a" * 64}, artifact_manifest_path=self.manifest,
-                      optimizer_name="adamw")
+                      support_provenance={"arm": "random", "support_sha256": "a" * 64, "seed": 7001,
+                                          "support_manifest_format": h01_arms.RANDOM_MANIFEST_FORMAT},
+                      artifact_manifest_path=self.manifest, optimizer_name="adamw", bf16=True)
         kwargs.update(override)
         return kwargs
 
@@ -209,12 +210,53 @@ class TrainingDeterminismAndArmValidation(unittest.TestCase):
         cases = [("requires gselect_arm", dict(gselect_arm=None)),
                  ("requires method_name='h01-random'", dict(method_name="h01-importance")),
                  ("support provenance", dict(support_provenance={"arm": "importance", "support_sha256": "a" * 64})),
-                 ("support provenance", dict(support_provenance=None))]
+                 ("support provenance", dict(support_provenance=None)),
+                 # G6b: a hand-built record must be as complete as the one support_provenance returns
+                 ("complete support provenance", dict(support_provenance={"arm": "random", "support_sha256": "a" * 64})),
+                 ("complete support provenance", dict(support_provenance={
+                     "arm": "random", "support_sha256": "a" * 64, "seed": "7001",
+                     "support_manifest_format": h01_arms.RANDOM_MANIFEST_FORMAT})),
+                 ("complete support provenance", dict(method_name="h01-importance", gselect_arm="importance",
+                                                      support_provenance={"arm": "importance",
+                                                                          "support_sha256": "a" * 64})),
+                 # G6b: what H01 checkpoint admission requires at load is required before training
+                 ("ocfda_geometry='aligned' and bf16=True", dict(ocfda_geometry="spread")),
+                 ("ocfda_geometry='aligned' and bf16=True", dict(bf16=False))]
         for pattern, override in cases:
             with self.subTest(pattern=pattern), self.assertRaisesRegex(ValueError, pattern):
                 self._train(mock.Mock(), **self.h01(**override))
         with self.assertRaisesRegex(ValueError, "require protocol='H01-GSELECT'"):
             self._train(mock.Mock(), adapter_name="ocfda", gselect_arm="random", artifact_manifest_path=self.manifest)
+
+    def test_random_arm_is_redrawn_from_its_recorded_seed_after_supports_resolve(self):
+        """G6b: a direct train() call cannot pair a random support with a seed that does not draw it."""
+
+        class _Data(Exception):
+            pass
+
+        from transformers import LlamaConfig, LlamaForCausalLM
+
+        shape = dict(num_layers=2, hidden_size=16, intermediate_size=64)  # B1 OCFDA fixes k=57
+        payload, manifest = h01_arms.random_support(7001, **shape, k=57)
+        good = h01_arms.support_provenance("random", payload, manifest)
+        host = lambda *a, **k: LlamaForCausalLM(LlamaConfig(
+            vocab_size=64, hidden_size=16, intermediate_size=64, num_hidden_layers=2, num_attention_heads=2,
+            num_key_value_heads=2))
+
+        def run(provenance):
+            with mock.patch.object(finetune, "_h01_determinism", mock.Mock(return_value={})), \
+                    mock.patch.object(finetune.AutoModelForCausalLM, "from_pretrained", side_effect=host), \
+                    mock.patch.object(finetune.AutoTokenizer, "from_pretrained", return_value=mock.MagicMock()), \
+                    mock.patch.object(finetune, "load_dataset", side_effect=_Data()):
+                try:
+                    finetune.train(base_model="unused", **self.h01(supports=payload["supports"],
+                                                                  support_provenance=provenance))
+                except _Data:
+                    return "reached_data"
+
+        self.assertEqual(run(good), "reached_data")
+        with self.assertRaisesRegex(ValueError, "not OCFDA's draw for its recorded seed"):
+            run(dict(good, seed=7002))
 
 if __name__ == "__main__":
     unittest.main()
