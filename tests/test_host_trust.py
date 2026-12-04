@@ -69,7 +69,9 @@ def test_load_checkpoint_refuses_unknown_architecture_without_executing_it(tmp_p
 def _cache_paths(root, name="wikitext2", nsamples=2, seed=0, seqlen=8):
     from src.datasets_loader import LOADER_CACHE_VERSION
 
-    d = root / "loaders_cache" / f"{LOADER_CACHE_VERSION}_{name}_nsamples_{nsamples}_seed_{seed}_seqlen_{seqlen}_unknown-tokenizer"
+    d = root / "loaders_cache" / (
+        f"{LOADER_CACHE_VERSION}_{name}_nsamples_{nsamples}_seed_{seed}_seqlen_{seqlen}_unknown-tokenizer"
+    )
     d.mkdir(parents=True)
     return d / "train.pt", d / "test.pt"
 
