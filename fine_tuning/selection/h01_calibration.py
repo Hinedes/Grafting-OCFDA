@@ -5,7 +5,9 @@ drawn from the training side of ``finetune.train()``'s own validation split (the
 exactly as training excludes them) and is checked against the decontaminated held-out benchmarks. Every unit (pool,
 six selection subsets, diagnostic set, reserve, n-curve draws, finite-difference probe batch) is persisted as item IDs
 with per-item and per-unit hashes; ``materialize`` re-verifies the source file, the held-out benchmarks and every item
-before returning records.
+before returning records. Each held-out benchmark is pinned by the SHA-256 of its held-out record list as well as by
+its count, and each resource is resolved as explicit argument, recorded path when it exists here, then FD default; the
+identity check follows the resolution, so neither the recorded path nor a fallback is trusted on its own.
 
 Partition arithmetic: the 1,536 pool is a 1,024-item selection side plus the 512-item diagnostic set. Six equal
 disjoint selection subsets take floor(1024 / 6) = 170 items each (1,020), so 1024 mod 6 = 4 items remain. They are the
@@ -37,6 +39,12 @@ NCURVE_SIZES = (25, 50, 100, 200, 400)
 NCURVE_DRAWS = 5
 NCURVE_SEED_BASE = 20261202  # draw i (in (n, draw) order) uses NCURVE_SEED_BASE + i; declared in the manifest
 FD_PROBE_SIZE = 8  # spec section 5.6 probe batch: the first 8 diagnostic items, read-only
+
+EXPLICIT = "explicit"  # a resource location named by the caller
+RECORDED = "recorded"  # the path the manifest records, when it exists here
+FOUNDATION_DEFAULT = "foundation_default"  # the FD resource the manifest was recorded from
+IDENTITY_SHA256 = "sha256"
+IDENTITY_COUNTS_ONLY = "counts_only"  # a historical manifest: benchmark identity is its record counts alone
 
 
 def _sha256(data: bytes) -> str:
@@ -135,7 +143,8 @@ def build_manifest(train_data: str = DEFAULT_TRAIN_DATA, dataset_dir: str = DEFA
         "validation": {"size": int(val_set_size), "split_seed": int(val_split_seed), "indices": validation,
                        "indices_sha256": _sha256(_canonical(validation))},
         "heldout_benchmarks": {"dataset_dir": str(Path(dataset_dir).resolve()),
-                               "records": {name: len(rs) for name, rs in sorted(heldout.items())}},
+                               "records": {name: len(rs) for name, rs in sorted(heldout.items())},
+                               "sha256": {name: _sha256(_canonical(rs)) for name, rs in sorted(heldout.items())}},
         "design": {"pool_size": POOL_SIZE, "pool_seed": POOL_SEED, "subsets": SUBSETS, "subset_size": SUBSET_SIZE,
                    "diagnostic_size": DIAGNOSTIC_SIZE, "reserve_size": RESERVE_SIZE, "ncurve_sizes": list(NCURVE_SIZES),
                    "ncurve_draws": NCURVE_DRAWS, "ncurve_seeds": ncurve_seeds, "fd_probe_size": FD_PROBE_SIZE,
@@ -215,29 +224,109 @@ def read_manifest(path: str | Path, split: tuple[int, int] | None = None) -> dic
     return manifest
 
 
+def _resolve_location(resource: str, recorded: str | None, explicit: str | None, default: str) -> tuple[str, str]:
+    """A resource's location and how it was chosen: the explicit argument, else the recorded path when it exists here,
+    else the FD default. The caller verifies identity at the location this returns, whatever its origin."""
+
+    if explicit:
+        location, origin = str(explicit), EXPLICIT
+    elif recorded and Path(str(recorded)).exists():
+        location, origin = str(recorded), RECORDED
+    else:
+        location, origin = str(default), FOUNDATION_DEFAULT
+    if not Path(location).exists():
+        raise ValueError(f"{resource} location does not exist: {location} ({origin})")
+    return location, origin
+
+
+def _resolved_locations(manifest: Mapping[str, Any], train_data: str | None,
+                        heldout_dataset_dir: str | None) -> dict[str, tuple[str, str]]:
+    """The source file and the held-out benchmark directory, each with the origin of its location.
+
+    The FD defaults are read here, not bound at import, so a machine whose resources live elsewhere can name them.
+    """
+
+    return {"source": _resolve_location("calibration source", manifest["source"]["path"], train_data,
+                                        DEFAULT_TRAIN_DATA),
+            "heldout_benchmarks": _resolve_location("held-out benchmarks",
+                                                    manifest["heldout_benchmarks"]["dataset_dir"],
+                                                    heldout_dataset_dir, DEFAULT_DATASET_DIR)}
+
+
+def heldout_identity(manifest: Mapping[str, Any]) -> str:
+    """How a manifest pins the held-out benchmarks: their record content, or (historical manifests) their counts."""
+
+    return IDENTITY_SHA256 if manifest["heldout_benchmarks"].get("sha256") else IDENTITY_COUNTS_ONLY
+
+
+def _verify_source(manifest: Mapping[str, Any], location: str, origin: str) -> bytes:
+    raw = Path(location).read_bytes()
+    if _sha256(raw) != manifest["source"]["sha256"]:
+        raise ValueError(f"calibration source file does not match the manifest hash: {location} ({origin})")
+    return raw
+
+
+def _audit_heldout(manifest: Mapping[str, Any], source: str, location: str, origin: str) -> dict[str, list[dict]]:
+    """The held-out records ``audit_overlap`` finds at ``location``, once their identity matches the manifest.
+
+    A manifest that records benchmark hashes is held to them: content that changed without changing the counts is
+    refused. A historical manifest records counts only and is checked as it was built.
+    """
+
+    recorded = manifest["heldout_benchmarks"]
+    _, heldout = audit_overlap(source, location)
+    hashes = recorded.get("sha256")
+    if hashes:
+        found = {name: _sha256(_canonical(rs)) for name, rs in heldout.items()}
+        if found != dict(hashes):
+            changed = sorted(name for name in set(found) | set(hashes) if found.get(name) != hashes.get(name))
+            raise ValueError("held-out benchmarks differ from the ones the calibration manifest was built against: "
+                             f"{changed} at {location} ({origin})")
+    elif {name: len(rs) for name, rs in heldout.items()} != recorded["records"]:
+        raise ValueError("held-out benchmarks differ from the ones the calibration manifest was built against: "
+                         f"{location} ({origin})")
+    return heldout
+
+
+def calibration_resource_report(manifest: Mapping[str, Any], train_data: str | None = None,
+                                heldout_dataset_dir: str | None = None) -> dict[str, dict[str, str]]:
+    """Where ``materialize`` takes each resource from, and which identity check verified it there.
+
+    Resolution is the one ``materialize`` uses, and identity is verified the same way, so a report that returns is a
+    statement that the resources this machine offers are the ones the manifest records.
+    """
+
+    locations = _resolved_locations(manifest, train_data, heldout_dataset_dir)
+    source, source_origin = locations["source"]
+    _verify_source(manifest, source, source_origin)
+    dataset_dir, dataset_origin = locations["heldout_benchmarks"]
+    _audit_heldout(manifest, source, dataset_dir, dataset_origin)
+    return {"source": {"location": source, "location_source": source_origin, "identity": IDENTITY_SHA256},
+            "heldout_benchmarks": {"location": dataset_dir, "location_source": dataset_origin,
+                                   "identity": heldout_identity(manifest)}}
+
+
 def materialize(manifest: Mapping[str, Any], unit: str, train_data: str | None = None,
                 heldout_dataset_dir: str | None = None) -> list[dict]:
     """Records of ``unit`` in unit order, after verifying the source file, the held-out benchmarks and every item hash.
 
-    ``heldout_dataset_dir`` overrides the recorded benchmark directory (for tests); the defaults are the recorded ones.
+    Each resource comes from the explicit argument, else the recorded path when it exists here, else the FD default;
+    the identity check follows the resolution, so an override is never a way past it.
     """
 
     if unit not in manifest["units"]:
         raise KeyError(f"unknown calibration unit {unit!r}")
     if unit == "reserve":
         raise ValueError("the reserve is recorded for custody only and is never materialized")
-    source = Path(train_data or manifest["source"]["path"])
-    raw = source.read_bytes()
-    if _sha256(raw) != manifest["source"]["sha256"]:
-        raise ValueError("calibration source file does not match the manifest hash")
+    locations = _resolved_locations(manifest, train_data, heldout_dataset_dir)
+    source, source_origin = locations["source"]
+    raw = _verify_source(manifest, source, source_origin)
     recorded = manifest["validation"]
     if finetune_validation_indices(str(source), recorded["size"], recorded["split_seed"]) != sorted(recorded["indices"]):
         raise ValueError("recorded validation indices are not train()'s split of the verified source")
     records = json.loads(raw)
-    heldout_benchmarks = manifest["heldout_benchmarks"]
-    _, heldout = audit_overlap(str(source), heldout_dataset_dir or heldout_benchmarks["dataset_dir"])
-    if {name: len(rs) for name, rs in heldout.items()} != heldout_benchmarks["records"]:
-        raise ValueError("held-out benchmarks differ from the ones the calibration manifest was built against")
+    dataset_dir, dataset_origin = locations["heldout_benchmarks"]
+    heldout = _audit_heldout(manifest, source, dataset_dir, dataset_origin)
     heldout_instructions = {normalize_instruction(r.get("instruction", "")) for rs in heldout.values() for r in rs}
     overlap = [i for i in manifest["units"][unit]
                if normalize_instruction(records[i].get("instruction", "")) in heldout_instructions]

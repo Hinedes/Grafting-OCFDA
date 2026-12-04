@@ -2,6 +2,7 @@
 reference, and the Gate 0 plan, metrics and verdict."""
 
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -132,7 +133,8 @@ class CalibrationCustody(unittest.TestCase):
             h01_calibration.materialize(clean, "subset_0", heldout_dataset_dir=str(grown))
         # ``audit_overlap`` files a benchmark item that duplicates a source item as overlap, never as held-out, so a
         # genuine directory cannot put a calibration item in the held-out set: the refusal is driven through the
-        # mechanism, with the recorded counts kept, which is the only state the count check lets through.
+        # mechanism, with the recorded counts kept, which is the only state a historical manifest's count check lets
+        # through. (O2b's benchmark hashes catch this same tampering as a content change of the new manifest.)
         poisoned = source[unit[0]]["instruction"]
         real = h01_calibration.audit_overlap
 
@@ -141,10 +143,110 @@ class CalibrationCustody(unittest.TestCase):
             name = sorted(heldout)[0]
             return report, {name: [{"instruction": poisoned}] + heldout[name][1:]}
 
+        historical = json.loads(json.dumps(clean))
+        del historical["heldout_benchmarks"]["sha256"]
         with mock.patch.object(h01_calibration, "audit_overlap", heldout_holding_a_calibration_item):
-            with self.assertRaisesRegex(ValueError, "overlap the held-out benchmarks: \\[%d" % unit[0]):
+            with self.assertRaisesRegex(ValueError, "held-out benchmarks differ"):
                 h01_calibration.materialize(clean, "subset_0")
-            self.assertEqual(len(h01_calibration.materialize(clean, "subset_1")), 170)  # another unit is unaffected
+            with self.assertRaisesRegex(ValueError, "overlap the held-out benchmarks: \\[%d" % unit[0]):
+                h01_calibration.materialize(historical, "subset_0")
+            self.assertEqual(len(h01_calibration.materialize(historical, "subset_1")), 170)  # one unit at a time
+        self.assertEqual(len(h01_calibration.materialize(clean, "subset_1")), 170)  # and with the real audit
+
+    def test_heldout_identity_is_the_content_hash_of_a_new_manifest(self):
+        """O2b: a benchmark whose content changes with the same count is refused; a historical manifest keeps counts."""
+        bench = Path(self.tmp.name) / "hashbench"
+        (bench / "bench0").mkdir(parents=True)
+        (bench / "bench0" / "test.json").write_text(json.dumps([{"instruction": "o2b held-out item one"}]))
+        manifest = h01_calibration.build_manifest(dataset_dir=str(bench))
+        _, heldout = h01_calibration.audit_overlap(h01_calibration.DEFAULT_TRAIN_DATA, str(bench))
+        self.assertEqual(manifest["heldout_benchmarks"]["sha256"],
+                         {"bench0": h01_calibration._sha256(h01_calibration._canonical(heldout["bench0"]))})
+        changed = Path(self.tmp.name) / "hashbench_changed"
+        (changed / "bench0").mkdir(parents=True)
+        (changed / "bench0" / "test.json").write_text(json.dumps([{"instruction": "o2b held-out item two"}]))
+        report = h01_calibration.calibration_resource_report(manifest)
+        self.assertEqual((report["heldout_benchmarks"]["location_source"], report["heldout_benchmarks"]["identity"]),
+                         ("recorded", "sha256"))
+        self.assertEqual(h01_calibration.calibration_resource_report(
+            manifest, heldout_dataset_dir=str(bench))["heldout_benchmarks"]["location_source"], "explicit")
+        with self.assertRaisesRegex(ValueError, "held-out benchmarks differ"):
+            h01_calibration.materialize(manifest, "subset_0", heldout_dataset_dir=str(changed))
+        with self.assertRaisesRegex(ValueError, "held-out benchmarks differ"):
+            h01_calibration.calibration_resource_report(manifest, heldout_dataset_dir=str(changed))
+        historical = json.loads(json.dumps(manifest))  # the shape a manifest built before O2b has
+        del historical["heldout_benchmarks"]["sha256"]
+        self.assertEqual(len(h01_calibration.materialize(historical, "subset_0", heldout_dataset_dir=str(changed))),
+                         170)
+        historical_report = h01_calibration.calibration_resource_report(historical, heldout_dataset_dir=str(changed))
+        self.assertEqual((historical_report["heldout_benchmarks"]["location_source"],
+                          historical_report["heldout_benchmarks"]["identity"]), ("explicit", "counts_only"))
+        self.assertEqual(historical_report["source"]["identity"], "sha256")
+
+    def test_resources_resolve_explicit_then_recorded_then_foundation_default(self):
+        """O2b: a manifest recorded elsewhere materializes here from the explicit argument or from the FD default."""
+        bench = Path(self.tmp.name) / "resbench"
+        (bench / "bench0").mkdir(parents=True)
+        (bench / "bench0" / "test.json").write_text(json.dumps([{"instruction": "o2b held-out item three"}]))
+        manifest = h01_calibration.build_manifest(dataset_dir=str(bench))
+        recorded = h01_calibration.calibration_resource_report(manifest)
+        self.assertEqual({name: row["location_source"] for name, row in recorded.items()},
+                         {"source": "recorded", "heldout_benchmarks": "recorded"})
+        self.assertEqual(recorded["source"]["location"], manifest["source"]["path"])
+        elsewhere = Path(self.tmp.name) / "elsewhere"
+        manifest["source"]["path"] = str(elsewhere / "math_17k.json")
+        manifest["heldout_benchmarks"]["dataset_dir"] = str(elsewhere / "dataset")
+        self.assertFalse(elsewhere.exists())
+        records = h01_calibration.materialize(manifest, "subset_0", h01_calibration.DEFAULT_TRAIN_DATA, str(bench))
+        self.assertEqual(len(records), 170)
+        explicit = h01_calibration.calibration_resource_report(manifest, h01_calibration.DEFAULT_TRAIN_DATA,
+                                                              str(bench))
+        self.assertEqual({name: row["location_source"] for name, row in explicit.items()},
+                         {"source": "explicit", "heldout_benchmarks": "explicit"})
+        self.assertEqual(explicit["heldout_benchmarks"]["location"], str(bench))
+        fd = Path(self.tmp.name) / "fd"
+        fd.mkdir()
+        shutil.copy(h01_calibration.DEFAULT_TRAIN_DATA, fd / "math_17k.json")
+        shutil.copytree(bench, fd / "dataset")
+        with mock.patch.object(h01_calibration, "DEFAULT_TRAIN_DATA", str(fd / "math_17k.json")), \
+                mock.patch.object(h01_calibration, "DEFAULT_DATASET_DIR", str(fd / "dataset")):
+            report = h01_calibration.calibration_resource_report(manifest)
+            self.assertEqual(report["source"], {"location": str(fd / "math_17k.json"),
+                                                "location_source": "foundation_default", "identity": "sha256"})
+            self.assertEqual(report["heldout_benchmarks"], {"location": str(fd / "dataset"),
+                                                            "location_source": "foundation_default",
+                                                            "identity": "sha256"})
+            self.assertEqual(h01_calibration.materialize(manifest, "subset_0"), records)
+            with self.assertRaisesRegex(ValueError, "location does not exist"):
+                h01_calibration.materialize(manifest, "subset_0", str(elsewhere / "math_17k.json"))
+
+    def test_a_fallback_location_with_wrong_content_is_refused(self):
+        """O2b: resolution decides where to read; identity decides whether what is read is the manifest's resource."""
+        bench = Path(self.tmp.name) / "wrongbench"
+        (bench / "bench0").mkdir(parents=True)
+        (bench / "bench0" / "test.json").write_text(json.dumps([{"instruction": "o2b held-out item four"}]))
+        manifest = h01_calibration.build_manifest(dataset_dir=str(bench))
+        missing = Path(self.tmp.name) / "missing"
+        manifest["source"]["path"] = str(missing / "math_17k.json")
+        manifest["heldout_benchmarks"]["dataset_dir"] = str(missing / "dataset")
+        fd = Path(self.tmp.name) / "fdwrong"
+        fd.mkdir()
+        source = json.loads(Path(h01_calibration.DEFAULT_TRAIN_DATA).read_text())
+        source[0]["output"] += " tampered"
+        (fd / "math_17k.json").write_text(json.dumps(source))
+        with mock.patch.object(h01_calibration, "DEFAULT_TRAIN_DATA", str(fd / "math_17k.json")), \
+                mock.patch.object(h01_calibration, "DEFAULT_DATASET_DIR", str(bench)):
+            for call in (lambda: h01_calibration.materialize(manifest, "subset_0"),
+                         lambda: h01_calibration.calibration_resource_report(manifest)):
+                with self.assertRaisesRegex(ValueError, "does not match the manifest hash: "
+                                                        + re.escape(str(fd / "math_17k.json"))):
+                    call()
+        wrong = Path(self.tmp.name) / "fdwrongbench"
+        (wrong / "bench0").mkdir(parents=True)
+        (wrong / "bench0" / "test.json").write_text(json.dumps([{"instruction": "o2b held-out item five"}]))
+        with mock.patch.object(h01_calibration, "DEFAULT_DATASET_DIR", str(wrong)):
+            with self.assertRaisesRegex(ValueError, "held-out benchmarks differ.*" + re.escape(str(wrong))):
+                h01_calibration.materialize(manifest, "subset_0", h01_calibration.DEFAULT_TRAIN_DATA)
 
     def test_another_declared_split_has_its_own_custody(self):
         """D3: a protocol declaring another split gets a pool that excludes that split, recorded as such."""
