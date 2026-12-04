@@ -7,14 +7,14 @@ from pathlib import Path
 from unittest import mock
 
 from fine_tuning.protocol import b1_constants
-from fine_tuning.selection import arms, calibration
+from fine_tuning.selection import arm_checkpoint_admission, arms, calibration
 from fine_tuning.selection import train_arm
 from fine_tuning.train import checkpoints
 
 
 class ArmVocabulary(unittest.TestCase):
     def test_checkpoint_admission_uses_the_selection_arms(self):
-        self.assertIs(checkpoints.H01_ARMS, arms.ARMS)
+        self.assertIs(arm_checkpoint_admission.H01_ARMS, arms.ARMS)
 
 
 class ValidationSplit(unittest.TestCase):
