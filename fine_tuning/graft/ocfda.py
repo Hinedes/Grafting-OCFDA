@@ -9,6 +9,7 @@ stored delta scalars.
 from __future__ import annotations
 
 import hashlib
+import operator
 from contextlib import contextmanager, nullcontext
 from typing import Iterable, Iterator, Mapping, Optional
 
@@ -71,11 +72,35 @@ def generate_supports(
     return supports
 
 
+def support_coordinate(value: object) -> int:
+    """Admit one recorded support coordinate as an exact Python int.
+
+    Accepts Python ints, numpy integer scalars and 0-d integer tensors.  Refuses bools, floats (including integral
+    ones), strings and anything else instead of truncating or parsing them.  Shared by OCFDA construction and by the
+    Graft artifact's record/compare of supports; set validity (bounds, duplicates, k) stays with each caller.
+    """
+    if isinstance(value, torch.Tensor):
+        if value.ndim != 0 or value.dtype == torch.bool or value.dtype.is_floating_point or value.dtype.is_complex:
+            raise ValueError(
+                f"OCFDA support coordinate must be an integer scalar, got tensor dtype={value.dtype} "
+                f"shape={tuple(value.shape)}"
+            )
+        return int(value.item())
+    if isinstance(value, bool) or getattr(getattr(value, "dtype", None), "kind", None) == "b":
+        raise ValueError(f"OCFDA support coordinate must be an integer, got {type(value).__name__}")
+    try:
+        return operator.index(value)
+    except TypeError:
+        raise ValueError(f"OCFDA support coordinate must be an integer, got {type(value).__name__}") from None
+
+
 def _as_support_tensor(support: Iterable[int], device: torch.device) -> torch.Tensor:
     if isinstance(support, torch.Tensor):
+        if support.dtype == torch.bool or support.dtype.is_floating_point or support.dtype.is_complex:
+            raise ValueError(f"OCFDA supports must hold integer coordinates, got dtype={support.dtype}")
         tensor = support.to(dtype=torch.long, device=device)
     else:
-        tensor = torch.as_tensor(list(support), dtype=torch.long, device=device)
+        tensor = torch.as_tensor([support_coordinate(value) for value in support], dtype=torch.long, device=device)
     if tensor.ndim != 1 or tensor.numel() == 0:
         raise ValueError("OCFDA supports must be non-empty one-dimensional sequences")
     if tensor.min().item() < 0:
@@ -196,7 +221,8 @@ def _normalise_supports(
         if set(layer_supports) != set(OCFDA_PROJECTIONS):
             raise ValueError(f"Layer {layer} must define supports for {OCFDA_PROJECTIONS}")
         layer_values = {
-            projection: sorted(list(layer_supports[projection])) for projection in OCFDA_PROJECTIONS
+            projection: sorted(support_coordinate(value) for value in layer_supports[projection])
+            for projection in OCFDA_PROJECTIONS
         }
         if any(len(layer_values[projection]) != k for projection in OCFDA_PROJECTIONS):
             raise ValueError(f"Every OCFDA support must contain exactly k={k} coordinates")

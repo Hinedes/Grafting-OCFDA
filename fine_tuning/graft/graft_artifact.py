@@ -34,6 +34,7 @@ from .ocfda import (
     OCFDA_SUPPORT_MARKER,
     get_ocfda_model_state_dict,
     host_tensor_hashes,
+    support_coordinate,
     verify_host_tensor_hashes,
 )
 
@@ -47,7 +48,7 @@ GRAFT_MARKERS = (OCFDA_PARAMETER_MARKER, OCFDA_SUPPORT_MARKER)
 def _indices(values: Iterable[Any]) -> list[int]:
     if isinstance(values, torch.Tensor):
         values = values.tolist()
-    return sorted(int(value) for value in values)
+    return sorted(support_coordinate(value) for value in values)
 
 
 def _normalise_supports(supports: Optional[Mapping[str, Mapping[str, Iterable[int]]]]) -> dict[str, dict[str, list[int]]]:
