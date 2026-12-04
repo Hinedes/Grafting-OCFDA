@@ -21,6 +21,7 @@ from pathlib import Path
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer, DataCollatorForSeq2Seq
 
+from ..foundation.hosts import TRUST_REMOTE_CODE
 from .h01_calibration import manifest_sha256, materialize, read_manifest
 from ..protocol.h01_objective import LIntendedCollator, encode_calibration_examples
 from .h01_scorer import score_batches, select_supports, write_scoring_artifacts
@@ -90,7 +91,7 @@ def main() -> None:
     torch.backends.cudnn.allow_tf32 = False
 
     tokenizer = AutoTokenizer.from_pretrained(
-        args.model, revision=args.revision or None, local_files_only=True
+        args.model, revision=args.revision or None, trust_remote_code=TRUST_REMOTE_CODE, local_files_only=True
     )
     tokenizer.pad_token_id = 0
     tokenizer.padding_side = "left"
@@ -99,7 +100,7 @@ def main() -> None:
         revision=args.revision or None,
         torch_dtype=torch.bfloat16,
         attn_implementation="sdpa",
-        local_files_only=True,
+        trust_remote_code=TRUST_REMOTE_CODE, local_files_only=True,
     ).to(args.device)
     model.eval()
     for parameter in model.parameters():

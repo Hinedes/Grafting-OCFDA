@@ -135,3 +135,27 @@ def test_host_trust_is_decided_only_by_foundation():
     bad = [f"{p.relative_to(REPO)}:{v.lineno}" for p, v in sites
            if not (isinstance(v, ast.Name) and v.id == "TRUST_REMOTE_CODE")]
     assert not bad, f"trust_remote_code not taken from fine_tuning.foundation.hosts: {bad}"
+
+
+def test_every_transformers_auto_loader_takes_the_foundation_trust_decision():
+    """G5b: an Auto*.from_pretrained that omits trust_remote_code falls back to transformers' default, not FD's."""
+    bad, seen = [], 0
+    for top in ("fine_tuning", "src"):
+        for path in sorted((REPO / top).rglob("*.py")):
+            if "/rosa/rosa/" in str(path):  # vendored comparator source
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for scope in [tree] + [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+                # a **kwargs splat counts only if the same scope builds a dict literal with the key
+                dict_has_key = any(isinstance(d, ast.Dict) and any(isinstance(k, ast.Constant)
+                                   and k.value == "trust_remote_code" for k in d.keys) for d in ast.walk(scope))
+                for node in ast.walk(scope):
+                    f = getattr(node, "func", None)
+                    if not (isinstance(f, ast.Attribute) and f.attr == "from_pretrained"
+                            and isinstance(f.value, ast.Name) and f.value.id.startswith("Auto")):
+                        continue
+                    seen += 1
+                    if not any(k.arg == "trust_remote_code" or (k.arg is None and dict_has_key) for k in node.keywords):
+                        bad.append(f"{path.relative_to(REPO)}:{node.lineno}")
+    assert seen, "no Auto*.from_pretrained calls found; scan is broken"
+    assert not bad, f"Auto*.from_pretrained without trust_remote_code: {sorted(set(bad))}"

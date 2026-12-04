@@ -13,6 +13,7 @@ from transformers import AutoModelForCausalLM
 
 from .graft_artifact import manifest_torch_dtype, read_graft_manifest
 from .graft_manage import attach_graft, list_grafts
+from ..foundation.hosts import TRUST_REMOTE_CODE
 from ..train.graft_train import train_graft
 
 
@@ -64,6 +65,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     model = AutoModelForCausalLM.from_pretrained(
         source,
         torch_dtype=dtype,
+        trust_remote_code=TRUST_REMOTE_CODE,
         local_files_only=True,
     )
     model.eval()

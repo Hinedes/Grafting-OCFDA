@@ -252,6 +252,7 @@ def main() -> None:
     from .h01_calibration import manifest_sha256, materialize, read_manifest
     from ..protocol.h01_objective import LIntendedCollator, encode_calibration_examples
     from .h01_scorer import score_batches
+    from ..foundation.hosts import TRUST_REMOTE_CODE
 
     torch.use_deterministic_algorithms(True)
     torch.backends.cuda.matmul.allow_tf32 = torch.backends.cudnn.allow_tf32 = False
@@ -259,7 +260,7 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     rev = {"revision": args.revision} if args.revision else {}
     manifest = read_manifest(args.calibration_manifest)
-    tok = AutoTokenizer.from_pretrained(args.model, local_files_only=True, **rev)
+    tok = AutoTokenizer.from_pretrained(args.model, trust_remote_code=TRUST_REMOTE_CODE, local_files_only=True, **rev)
     tok.pad_token_id, tok.padding_side = 0, "left"
     examples = materialize(manifest, args.unit)
     coll = LIntendedCollator(DataCollatorForSeq2Seq(tok, pad_to_multiple_of=8, return_tensors="pt", padding=True))
@@ -270,13 +271,13 @@ def main() -> None:
                "micro_batch_shapes": [list(b["input_ids"].shape) for b in batch],
                "total_tokens": sum(count_labels(b["labels"]) for b in batch)}
     largest = max(batch, key=lambda b: b["input_ids"].numel())["input_ids"].shape
-    config = AutoConfig.from_pretrained(args.model, local_files_only=True, **rev)
+    config = AutoConfig.from_pretrained(args.model, trust_remote_code=TRUST_REMOTE_CODE, local_files_only=True, **rev)
     shape = dict(num_layers=config.num_hidden_layers, hidden_size=config.hidden_size,
                  intermediate_size=config.intermediate_size)
 
     def load(dtype):
         model = AutoModelForCausalLM.from_pretrained(args.model, torch_dtype=dtype, attn_implementation="sdpa",
-                                                     local_files_only=True, **rev).to(args.device).eval()
+                                                     trust_remote_code=TRUST_REMOTE_CODE, local_files_only=True, **rev).to(args.device).eval()
         for p in model.parameters():
             p.requires_grad_(False)
         return model
