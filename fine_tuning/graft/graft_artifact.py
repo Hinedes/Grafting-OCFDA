@@ -23,6 +23,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 from typing import Any, Iterable, Mapping, Optional
 
 import torch
@@ -43,6 +44,9 @@ GRAFT_MANIFEST_NAME = "graft_manifest.json"
 GRAFT_TENSORS_NAME = "graft.safetensors"
 LEGACY_MANIFEST_NAME = "supertuning_config.json"
 GRAFT_MARKERS = (OCFDA_PARAMETER_MARKER, OCFDA_SUPPORT_MARKER)
+_SUPPORT_BUFFER_NAME = re.compile(
+    rf"(?:^|\.)layers\.(\d+)\.mlp\.({'|'.join(OCFDA_PROJECTIONS)})\.{OCFDA_SUPPORT_MARKER}$"
+)
 
 
 def _indices(values: Iterable[Any]) -> list[int]:
@@ -70,6 +74,36 @@ def _support_mismatch(expected: Mapping[str, Mapping[str, list[int]]], actual: M
             if expected[layer][projection] != actual[layer][projection]:
                 return f"layer {layer} {projection}"
     return "unknown layer"
+
+
+def _check_saved_correspondence(
+    state: Mapping[str, torch.Tensor], supports: Mapping[str, Mapping[str, list[int]]], k: int
+) -> None:
+    """Refuse to save an artifact whose recorded supports and support buffers describe different Grafts."""
+    placed = set()
+    for name, tensor in state.items():
+        if OCFDA_SUPPORT_MARKER not in name:
+            continue
+        match = _SUPPORT_BUFFER_NAME.search(name)
+        if match is None:
+            raise RuntimeError(f"save_graft cannot place support buffer {name} in the recorded supports")
+        layer, projection = match.groups()
+        if layer not in supports:
+            raise RuntimeError(f"save_graft: support buffer {name} has no recorded support for layer {layer}")
+        if tensor.tolist() != supports[layer][projection]:
+            raise RuntimeError(
+                f"save_graft: support buffer {name} does not match the recorded support for layer {layer} {projection}"
+            )
+        placed.add((layer, projection))
+    recorded = {(layer, projection) for layer in supports for projection in OCFDA_PROJECTIONS}
+    if placed != recorded:
+        raise RuntimeError(f"save_graft: {len(recorded - placed)} recorded supports have no support buffer")
+    for layer, projection in sorted(recorded):
+        if len(supports[layer][projection]) != k:
+            raise RuntimeError(
+                f"save_graft: layer {layer} {projection} support has "
+                f"{len(supports[layer][projection])} coordinates, k={k}"
+            )
 
 
 def _strict_b1_constants() -> tuple[str, str, int, set[int], set[int]]:
@@ -290,6 +324,7 @@ def save_graft(
         or None
     )
     k = int(getattr(model, "ocfda_k", 0) or len(next(iter(supports.values()))["gate_proj"]))
+    _check_saved_correspondence(state, supports, k)
     geometry = getattr(model, "ocfda_geometry", None) or extra.get("geometry")
     seed = getattr(model, "ocfda_support_seed", None)
     if seed is None:
