@@ -160,7 +160,7 @@ def _manifest(files: Mapping[str, str]) -> dict[str, Any]:
 def _arm_of(manifest: Mapping[str, Any]) -> Any:
     """The arm a support manifest names: its own field for the random arm, its selection for a scoring manifest."""
 
-    from ..selection.h01_arms import ARM_SELECTION, RANDOM_MANIFEST_FORMAT
+    from ..selection.arms import ARM_SELECTION, RANDOM_MANIFEST_FORMAT
 
     if manifest.get("format") == RANDOM_MANIFEST_FORMAT:
         return manifest.get("arm")
@@ -172,7 +172,7 @@ def _arm_of(manifest: Mapping[str, Any]) -> Any:
 def _from_manifest(files: Mapping[str, str], metadata: Mapping[str, Any]) -> dict[str, Any]:
     """The arm, the support digest and the manifest's own canonical hash, from the manifest file."""
 
-    from ..selection.h01_arms import _manifest_sha256
+    from ..selection.arms import _manifest_sha256
 
     manifest = _manifest(files)
     arm = _arm_of(manifest)
@@ -198,7 +198,7 @@ def _from_binding(files: Mapping[str, str], metadata: Mapping[str, Any]) -> dict
     """The manifest binding this support to this arm: the random arm's draw from its seed, and the scored selection."""
 
     from ..graft.h01_support import read_support
-    from ..selection.h01_arms import support_provenance
+    from ..selection.arms import support_provenance
 
     manifest = _manifest(files)
     arm = _arm_of(manifest)
@@ -214,7 +214,7 @@ def _from_binding(files: Mapping[str, str], metadata: Mapping[str, Any]) -> dict
 def _from_calibration(files: Mapping[str, str], metadata: Mapping[str, Any]) -> dict[str, Any]:
     """The calibration custody fields from the calibration manifest the scores were taken from."""
 
-    from ..selection.h01_calibration import manifest_sha256, manifest_split, read_manifest
+    from ..selection.calibration import manifest_sha256, manifest_split, read_manifest
 
     manifest = read_manifest(files["calibration_manifest"])
     digest = manifest_sha256(manifest)
@@ -385,7 +385,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--unit", action="append", default=None, help="admissible calibration unit (repeatable)")
     parser.add_argument("--k", type=int, default=H01_CONTRACT["ocfda_k"])
     parser.add_argument("--support-json", default=None, help="support.json to check the metadata's support hash against")
-    parser.add_argument("--support-manifest", default=None, help="the support manifest (h01_score / h01_arms output)")
+    parser.add_argument("--support-manifest", default=None, help="the support manifest (select_support / arms output)")
     parser.add_argument("--scores", default=None, help="the scores.pt the scoring manifest names")
     parser.add_argument("--calibration-manifest", default=None, help="the calibration manifest the scores came from")
     parser.add_argument("--no-checkpoint", action="store_true",

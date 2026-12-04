@@ -22,9 +22,9 @@ import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer, DataCollatorForSeq2Seq
 
 from ..foundation.hosts import TRUST_REMOTE_CODE
-from .h01_calibration import manifest_sha256, materialize, read_manifest
+from .calibration import manifest_sha256, materialize, read_manifest
 from ..protocol.h01_objective import LIntendedCollator, encode_calibration_examples
-from .h01_scorer import score_batches, select_supports, write_scoring_artifacts
+from .importance_scorer import score_batches, select_supports, write_scoring_artifacts
 from ..graft.h01_support import assert_support_matches_model, read_support, support_sha256
 
 

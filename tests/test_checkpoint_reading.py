@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from fine_tuning.graft.graft_artifact import save_graft
 from fine_tuning.graft.ocfda import get_ocfda_model
 from fine_tuning.protocol import h01_admission as A
-from fine_tuning.selection.h01_calibration import split_identity
+from fine_tuning.selection.calibration import split_identity
 from fine_tuning.train import checkpoints, finetune
 
 SPLIT = split_identity(range(120), 120, 42)

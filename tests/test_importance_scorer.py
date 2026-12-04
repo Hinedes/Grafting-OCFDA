@@ -13,7 +13,7 @@ from transformers.loss.loss_utils import ForCausalLMLoss
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fine_tuning.protocol.h01_objective import count_labels, mask_first_real_label
-from fine_tuning.selection.h01_scorer import (
+from fine_tuning.selection.importance_scorer import (
     score_batches,
     select_supports,
     write_scoring_artifacts,

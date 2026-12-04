@@ -14,9 +14,9 @@ from safetensors.torch import save_file
 
 from fine_tuning.graft.h01_support import read_support, support_sha256
 from fine_tuning.protocol import h01_admission as A
-from fine_tuning.selection import h01_arms, h01_calibration as cal
-from fine_tuning.selection.h01_calibration import split_identity
-from fine_tuning.selection.h01_scorer import select_supports, write_scoring_artifacts
+from fine_tuning.selection import arms, calibration as cal
+from fine_tuning.selection.calibration import split_identity
+from fine_tuning.selection.importance_scorer import select_supports, write_scoring_artifacts
 from fine_tuning.train import checkpoints, finetune
 
 SPLIT = split_identity(range(120), 120, 42)
@@ -137,10 +137,10 @@ K = 57
 def random_metadata(root):
     """Metadata train() writes for a random run whose support is the file ``root`` holds (no model, no GPU)."""
 
-    h01_arms.write_random_support(root, 7001, **SHAPE, k=K)
+    arms.write_random_support(root, 7001, **SHAPE, k=K)
     payload = read_support(root / "support.json")
     manifest = json.loads((root / "manifest.json").read_text())
-    record = h01_arms.support_provenance("random", payload, manifest)
+    record = arms.support_provenance("random", payload, manifest)
     metadata = dict(base("random"), ocfda_k=K, support_sha256=record["support_sha256"],
                     **finetune._h01_metadata("random", record, DETERMINISM, SPLIT, None))
     return metadata, {"support_json": str(root / "support.json"), "support_manifest": str(root / "manifest.json")}
@@ -181,7 +181,7 @@ def scored_metadata(root, unit="subset_0"):
                                                  "unit_sha256": manifest["unit_sha256"][unit]}}
     out = root / "scored"
     write_scoring_artifacts(out, scores, select_supports(scores, k=K, **SHAPE), metadata=scored)
-    _, record = h01_arms.load_support_with_provenance("importance", out / "support.json", out / "manifest.json",
+    _, record = arms.load_support_with_provenance("importance", out / "support.json", out / "manifest.json",
                                                       calibration, split=(cal.VAL_SET_SIZE, cal.VAL_SPLIT_SEED))
     metadata = dict(base("importance"), ocfda_k=K, support_sha256=record["support_sha256"],
                     **finetune._h01_metadata("importance", record, DETERMINISM, record["calibration"]["validation"],

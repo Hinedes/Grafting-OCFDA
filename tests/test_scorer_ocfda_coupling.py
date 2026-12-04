@@ -18,7 +18,7 @@ from transformers.models.llama import modeling_llama
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fine_tuning.protocol.h01_objective import count_labels, mask_first_real_label
-from fine_tuning.selection.h01_scorer import score_batches
+from fine_tuning.selection.importance_scorer import score_batches
 from fine_tuning.graft.ocfda import OCFDA_PROJECTIONS, get_ocfda_model
 
 HIDDEN = 16

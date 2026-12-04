@@ -11,7 +11,7 @@ import argparse
 
 from fine_tuning.protocol.b1_constants import H01_VAL_SET_SIZE, H01_VAL_SPLIT_SEED
 from fine_tuning.train.finetune import train
-from fine_tuning.selection.h01_arms import ARMS, load_support_with_provenance, method_name
+from fine_tuning.selection.arms import ARMS, load_support_with_provenance, method_name
 
 
 def main() -> None:
@@ -24,7 +24,7 @@ def main() -> None:
     parser.add_argument("--arm", required=True, choices=ARMS,
                         help="importance / low: a scoring manifest; random: a random-support manifest")
     parser.add_argument("--support-manifest", required=True,
-                        help="manifest binding --support-json to --arm (h01_score or h01_arms output)")
+                        help="manifest binding --support-json to --arm (select_support or arms output)")
     parser.add_argument("--calibration-manifest", default="",
                         help="importance / low: the calibration manifest the scores were taken from (custody)")
     parser.add_argument("--admissible-unit", action="append", default=None,

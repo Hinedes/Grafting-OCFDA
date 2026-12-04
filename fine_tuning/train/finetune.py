@@ -36,8 +36,8 @@ from ..gperf.training import LOSS_HEADS, loss_head_report as _loss_head_report, 
 
 from ..graft.graft_artifact import save_graft
 
-from ..selection.h01_arms import ARMS as GSELECT_ARMS, check_record as check_gselect_record, random_support
-from ..selection.h01_calibration import split_identity, split_indices
+from ..selection.arms import ARMS as GSELECT_ARMS, check_record as check_gselect_record, random_support
+from ..selection.calibration import split_identity, split_indices
 from ..protocol.h01_admission import missing_required as h01_missing_required
 from ..protocol.h01_objective import LIntendedCollator
 from ..protocol.training_contracts import check_manifest_pin, check_ocfda_request

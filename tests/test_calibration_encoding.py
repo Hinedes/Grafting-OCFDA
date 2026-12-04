@@ -32,7 +32,7 @@ from fine_tuning.protocol.h01_objective import (
 from fine_tuning.graft.h01_support import canonical_support, support_sha256
 from fine_tuning.graft.ocfda import OCFDA_PROJECTIONS
 from fine_tuning.foundation.artifacts import sha256_file
-from fine_tuning.selection.h01_calibration import split_identity
+from fine_tuning.selection.calibration import split_identity
 
 # 32 is too small: the instruction template alone is about 30-45 tokens.
 CUTOFF = 96
@@ -84,7 +84,7 @@ def _data_points(tokenizer):
 
 
 def _set_h01_score_pad(tokenizer):
-    # Mirrors fine_tuning/h01_score.py, which the scorer uses before collating.
+    # Mirrors fine_tuning/selection/select_support.py, which the scorer uses before collating.
     tokenizer.pad_token_id = 0
     tokenizer.padding_side = "left"
 

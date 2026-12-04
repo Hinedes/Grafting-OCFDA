@@ -99,7 +99,7 @@ def _verify_scored_support(arm: str, payload: Mapping[str, Any], manifest: Mappi
 
     import torch
 
-    from .h01_scorer import select_supports
+    from .importance_scorer import select_supports
 
     if hashlib.sha256(Path(scores_path).read_bytes()).hexdigest() != manifest.get("scores_sha256"):
         raise ValueError(f"{scores_path} does not match the scoring manifest's scores_sha256")
@@ -126,7 +126,7 @@ def verify_calibration_custody(record: Mapping[str, Any], calibration_manifest: 
     materialized, so no support can come from it. Adds the unit's custody and the split the pool excludes. ``split``
     = (size, seed), when given, is the split the caller's protocol declares and the manifest must record."""
 
-    from .h01_calibration import manifest_sha256, manifest_split, read_manifest
+    from .calibration import manifest_sha256, manifest_split, read_manifest
 
     calibration = dict(record.get("calibration") or {})
     manifest = read_manifest(calibration_manifest, split=split)
@@ -162,7 +162,7 @@ def check_record(arm: str, record: Any) -> None:
 def load_support_with_provenance(arm: str, support_json: str | Path, support_manifest: str | Path,
                                  calibration_manifest: str | Path | None = None,
                                  split: tuple[int, int] | None = None) -> tuple[dict, dict]:
-    """The file path h01_train uses. A scored arm's scores.pt (written beside its manifest by h01_score) is verified,
+    """The file path h01_train uses. A scored arm's scores.pt (written beside its manifest by select_support) is verified,
     and with ``calibration_manifest`` so is its calibration custody (``split``: the split the caller declares)."""
 
     payload = read_support(support_json)

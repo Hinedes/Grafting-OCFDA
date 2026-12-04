@@ -22,7 +22,7 @@ from typing import Any, Mapping
 
 import torch
 
-from ..selection.h01_calibration import NCURVE_DRAWS, NCURVE_SIZES, SUBSETS
+from ..selection.calibration import NCURVE_DRAWS, NCURVE_SIZES, SUBSETS
 from ..graft.h01_support import read_support
 
 RANDOM_SEEDS = tuple(range(7001, 7001 + SUBSETS))  # section 7.2: R_B = 6 random supports, seeds 7001..7006
@@ -41,15 +41,15 @@ def plan(root: str | Path, *, model: str = MODEL_ID, revision: str = MODEL_REVIS
     cal = root / "calibration.json"
     common = ["--model", model, "--revision", revision, "--calibration-manifest", str(cal)]
     steps: list[dict[str, Any]] = [{"name": "calibration", "device": "cpu", "output": str(cal),
-                                    "cmd": [python, "-m", "fine_tuning.selection.h01_calibration", "--output", str(cal)]}]
+                                    "cmd": [python, "-m", "fine_tuning.selection.calibration", "--output", str(cal)]}]
     for seed in RANDOM_SEEDS:
         out = root / "random" / f"seed_{seed}"
         steps.append({"name": f"random_{seed}", "device": "cpu", "output": str(out / "manifest.json"),
-                      "cmd": [python, "-m", "fine_tuning.selection.h01_arms", "--seed", str(seed), "--output-dir", str(out)]})
+                      "cmd": [python, "-m", "fine_tuning.selection.arms", "--seed", str(seed), "--output-dir", str(out)]})
 
     def score(name, unit, retain=()):
         out = root / "score" / name
-        cmd = [python, "-m", "fine_tuning.selection.h01_score", *common, "--unit", unit, "--output-dir", str(out)]
+        cmd = [python, "-m", "fine_tuning.selection.select_support", *common, "--unit", unit, "--output-dir", str(out)]
         for path in retain:
             cmd += ["--retain-support", str(path)]
         steps.append({"name": f"score_{name}", "device": "gpu", "output": str(out / "manifest.json"), "cmd": cmd})
@@ -67,7 +67,7 @@ def plan(root: str | Path, *, model: str = MODEL_ID, revision: str = MODEL_REVIS
     fd = root / "fd"
     for phase in ("fp32", "fp64", "bf16"):
         steps.append({"name": f"fd_{phase}", "device": "gpu", "output": str(fd / f"fd_{phase}.json"),
-                      "cmd": [python, "-m", "fine_tuning.selection.h01_fd", *common, "--phase", phase, "--output-dir", str(fd)]})
+                      "cmd": [python, "-m", "fine_tuning.selection.finite_difference", *common, "--phase", phase, "--output-dir", str(fd)]})
     return steps
 
 

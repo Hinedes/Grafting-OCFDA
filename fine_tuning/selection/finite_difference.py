@@ -249,9 +249,9 @@ def main() -> None:
     os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
     from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer, DataCollatorForSeq2Seq
 
-    from .h01_calibration import manifest_sha256, materialize, read_manifest
+    from .calibration import manifest_sha256, materialize, read_manifest
     from ..protocol.h01_objective import LIntendedCollator, encode_calibration_examples
-    from .h01_scorer import score_batches
+    from .importance_scorer import score_batches
     from ..foundation.hosts import TRUST_REMOTE_CODE
 
     torch.use_deterministic_algorithms(True)
