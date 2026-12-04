@@ -138,7 +138,7 @@ def resolve_request(model: str, dataset: str, **explicit: Any) -> dict[str, Any]
     settings["model"] = _setting(host, "explicit")
     if host["location"].startswith("Hugging Face hub download"):
         warnings.append(f"the host {model!r} will be downloaded from the Hugging Face hub")
-    if host.get("revision") is None:
+    if host.get("revision") is None and host["location"] != "local directory":
         warnings.append("no host revision pinned; the recorded revision is the one actually loaded")
 
     for name, value in DEFAULTS.items():
