@@ -270,7 +270,7 @@ supported environment. On the validated GPU the 120-prompt validation cohort too
 reference path (separate runs). G-PERF needs its own environment (`requirements-gperf.txt`), and every request
 outside its validated envelope takes the reference path. `--decode_backend reference` forces the unmodified path.
 See [GPERF_FINAL_REPORT.md](GPERF_FINAL_REPORT.md) and [LIGER_PROMOTION.md](LIGER_PROMOTION.md). Training with
-`h01_train` defaults to `--loss-head auto`, an exact chunked LM head that is bitwise-equal to the eager loss.
+`train_arm` defaults to `--loss-head auto`, an exact chunked LM head that is bitwise-equal to the eager loss.
 
 ## Research results
 

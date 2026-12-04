@@ -8,7 +8,8 @@ from unittest import mock
 
 from fine_tuning.protocol import b1_constants
 from fine_tuning.selection import arms, calibration
-from fine_tuning.train import checkpoints, h01_train
+from fine_tuning.selection import train_arm
+from fine_tuning.train import checkpoints
 
 
 class ArmVocabulary(unittest.TestCase):
@@ -22,13 +23,13 @@ class ValidationSplit(unittest.TestCase):
     def test_calibration_excludes_the_split_the_training_cli_uses_by_default(self):
         with tempfile.TemporaryDirectory() as tmp:
             arms.write_random_support(Path(tmp) / "r", 7001, num_layers=2, hidden_size=8, intermediate_size=16, k=2)
-            argv = ["h01_train", "--model", "m", "--train-data", "d.json", "--artifact-manifest", "a.json",
+            argv = ["train_arm", "--model", "m", "--train-data", "d.json", "--artifact-manifest", "a.json",
                     "--support-json", str(Path(tmp) / "r" / "support.json"),
                     "--support-manifest", str(Path(tmp) / "r" / "manifest.json"),
                     "--arm", "random", "--output-dir", tmp, "--seed", "1"]
             seen = {}
-            with mock.patch.object(h01_train, "train", lambda **k: seen.update(k)), mock.patch.object(sys, "argv", argv):
-                h01_train.main()
+            with mock.patch.object(train_arm, "train", lambda **k: seen.update(k)), mock.patch.object(sys, "argv", argv):
+                train_arm.main()
         self.assertEqual((seen["val_set_size"], seen["val_split_seed"]),
                          (calibration.VAL_SET_SIZE, calibration.VAL_SPLIT_SEED))
         self.assertEqual((calibration.VAL_SET_SIZE, calibration.VAL_SPLIT_SEED),

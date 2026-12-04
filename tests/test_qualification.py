@@ -169,7 +169,7 @@ def calibration_manifest():
 
 
 def scored_metadata(root, unit="subset_0"):
-    """An importance run's metadata, built by the file path h01_train uses, and the files behind it."""
+    """An importance run's metadata, built by the file path train_arm uses, and the files behind it."""
 
     root.mkdir(parents=True, exist_ok=True)
     manifest = calibration_manifest()

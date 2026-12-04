@@ -16,7 +16,7 @@ sys.path.insert(0, str(REPO))
 import fine_tuning.train.finetune as finetune  # noqa: E402
 import tests.test_scorer_ocfda_coupling as C  # noqa: E402
 from fine_tuning.selection import arms
-from fine_tuning.train import h01_train
+from fine_tuning.selection import train_arm
 from fine_tuning.selection.objective import count_labels  # noqa: E402
 from fine_tuning.selection.importance_scorer import score_batches  # noqa: E402
 from fine_tuning.graft.h01_support import canonical_support, read_support, support_sha256  # noqa: E402
@@ -104,7 +104,7 @@ class ArmIdentity(unittest.TestCase):
             arms.support_provenance("importance", payload, dict(manifest, support_sha256="0" * 64))
 
     def test_scored_support_is_verified_against_its_recorded_scores(self):
-        """G6a: the file path h01_train uses checks scores.pt and re-derives the support from it."""
+        """G6a: the file path train_arm uses checks scores.pt and re-derives the support from it."""
         from fine_tuning.selection.importance_scorer import select_supports, write_scoring_artifacts
 
         scores = torch.arange(C.LAYERS * C.INTERMEDIATE, dtype=torch.float32).reshape(C.LAYERS, C.INTERMEDIATE) % 7
@@ -138,16 +138,16 @@ class ArmIdentity(unittest.TestCase):
     def test_h01_train_records_the_declared_arm(self):
         manifest = arms.write_random_support(self.dir / "r", 7001, **SHAPE, k=C.K)
         seen = {}
-        argv = ["h01_train", "--model", "m", "--train-data", "d.json", "--artifact-manifest", "a.json",
+        argv = ["train_arm", "--model", "m", "--train-data", "d.json", "--artifact-manifest", "a.json",
                 "--support-json", str(self.dir / "r" / "support.json"), "--support-manifest",
                 str(self.dir / "r" / "manifest.json"), "--arm", "random", "--output-dir", str(self.dir), "--seed", "1"]
-        with mock.patch.object(h01_train, "train", lambda **k: seen.update(k)), mock.patch.object(sys, "argv", argv):
-            h01_train.main()
+        with mock.patch.object(train_arm, "train", lambda **k: seen.update(k)), mock.patch.object(sys, "argv", argv):
+            train_arm.main()
         self.assertEqual((seen["method_name"], seen["gselect_arm"]), ("h01-random", "random"))
         self.assertEqual(seen["support_provenance"]["support_sha256"], manifest["support_sha256"])
         with mock.patch.object(sys, "argv", [a for a in argv if a not in ("--arm", "random")]):
             with self.assertRaises(SystemExit):
-                h01_train.main()
+                train_arm.main()
 
     def test_h01_train_passes_its_declared_split_to_admission(self):
         """O1c: the split the CLI hands train() is the split custody is asked to admit at load."""
@@ -160,20 +160,20 @@ class ArmIdentity(unittest.TestCase):
             seen.update(split=split, calibration_manifest=calibration_manifest)
             return {"supports": {}, "geometry": "aligned", "k": C.K}, {"arm": arm}
 
-        base = ["h01_train", "--model", "m", "--train-data", "d.json", "--artifact-manifest", "a.json",
+        base = ["train_arm", "--model", "m", "--train-data", "d.json", "--artifact-manifest", "a.json",
                 "--support-json", str(self.dir / "r" / "support.json"), "--support-manifest",
                 str(self.dir / "r" / "manifest.json"), "--arm", "random", "--output-dir", str(self.dir), "--seed", "1"]
         for extra, want in (([], (cal.H01_VAL_SET_SIZE, cal.H01_VAL_SPLIT_SEED)),
                             (["--val-set-size", "200", "--val-split-seed", "7"], (200, 7))):
-            with self.subTest(extra=extra), mock.patch.object(h01_train, "load_support_with_provenance", load), \
-                    mock.patch.object(h01_train, "train", lambda **k: None), mock.patch.object(sys, "argv", base + extra):
-                h01_train.main()
+            with self.subTest(extra=extra), mock.patch.object(train_arm, "load_support_with_provenance", load), \
+                    mock.patch.object(train_arm, "train", lambda **k: None), mock.patch.object(sys, "argv", base + extra):
+                train_arm.main()
             self.assertEqual(seen["split"], want)
             self.assertIsNone(seen["calibration_manifest"])  # the random arm declares no calibration manifest
 
 
 def scored_record(payload, unit="subset_0", validation=None, source_sha256="s" * 64):
-    """A complete, custody-verified importance record (as h01_train builds it) for train()-side tests."""
+    """A complete, custody-verified importance record (as train_arm builds it) for train()-side tests."""
     from fine_tuning.selection.calibration import split_identity
 
     return {"arm": "importance", "support_sha256": support_sha256(payload), "support_manifest_sha256": "x" * 64,

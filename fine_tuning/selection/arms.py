@@ -162,7 +162,7 @@ def check_record(arm: str, record: Any) -> None:
 def load_support_with_provenance(arm: str, support_json: str | Path, support_manifest: str | Path,
                                  calibration_manifest: str | Path | None = None,
                                  split: tuple[int, int] | None = None) -> tuple[dict, dict]:
-    """The file path h01_train uses. A scored arm's scores.pt (written beside its manifest by select_support) is verified,
+    """The file path train_arm uses. A scored arm's scores.pt (written beside its manifest by select_support) is verified,
     and with ``calibration_manifest`` so is its calibration custody (``split``: the split the caller declares)."""
 
     payload = read_support(support_json)

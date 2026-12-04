@@ -1,4 +1,4 @@
-"""CPU tests for the training loss-head selection (fine_tuning.liger_exact routing, finetune, h01_train) and the
+"""CPU tests for the training loss-head selection (fine_tuning.liger_exact routing, finetune, train_arm) and the
 evaluator's decode-backend resolution. The bitwise gates run on the GPU (LIGER_PROMOTION.md)."""
 
 import sys
@@ -245,28 +245,28 @@ def test_train_rejects_conflicting_or_unknown_heads(kw):
     (["--use-liger-loss", "--loss-head", "liger"], dict(loss_head="liger", use_liger_loss=True)),
 ])
 def test_h01_cli_loss_head(argv, expected, monkeypatch):
-    from fine_tuning.train import h01_train
+    from fine_tuning.selection import train_arm
 
     seen = {}
-    monkeypatch.setattr(h01_train, "train", lambda **kw: seen.update(kw))
-    monkeypatch.setattr(h01_train, "load_support_with_provenance",
+    monkeypatch.setattr(train_arm, "train", lambda **kw: seen.update(kw))
+    monkeypatch.setattr(train_arm, "load_support_with_provenance",
                         lambda arm, s, m, c, **kw: ({"supports": {}, "geometry": "aligned", "k": 57}, {"arm": arm}))
-    base = ["h01_train", "--model", "m", "--train-data", "d", "--artifact-manifest", "a", "--support-json", "s",
+    base = ["train_arm", "--model", "m", "--train-data", "d", "--artifact-manifest", "a", "--support-json", "s",
             "--support-manifest", "sm", "--calibration-manifest", "cm", "--arm", "importance", "--output-dir", "o",
             "--seed", "1"]
     monkeypatch.setattr(sys, "argv", base + argv)
-    h01_train.main()
+    train_arm.main()
     assert {k: seen[k] for k in expected} == expected
 
 
 def test_h01_cli_rejects_conflict(monkeypatch, capsys):
-    from fine_tuning.train import h01_train
+    from fine_tuning.selection import train_arm
 
-    monkeypatch.setattr(sys, "argv", ["h01_train", "--model", "m", "--train-data", "d", "--artifact-manifest", "a",
+    monkeypatch.setattr(sys, "argv", ["train_arm", "--model", "m", "--train-data", "d", "--artifact-manifest", "a",
                                       "--support-json", "s", "--support-manifest", "sm", "--arm", "importance",
                                       "--output-dir", "o", "--seed", "1", "--use-liger-loss", "--loss-head", "auto"])
     with pytest.raises(SystemExit):
-        h01_train.main()
+        train_arm.main()
     assert "--use-liger-loss conflicts with --loss-head auto" in capsys.readouterr().err  # not a missing argument
 
 
