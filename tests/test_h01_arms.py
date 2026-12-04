@@ -103,6 +103,37 @@ class ArmIdentity(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "names support"):
             h01_arms.support_provenance("importance", payload, dict(manifest, support_sha256="0" * 64))
 
+    def test_scored_support_is_verified_against_its_recorded_scores(self):
+        """G6a: the file path h01_train uses checks scores.pt and re-derives the support from it."""
+        from fine_tuning.selection.h01_scorer import select_supports, write_scoring_artifacts
+
+        scores = torch.arange(C.LAYERS * C.INTERMEDIATE, dtype=torch.float32).reshape(C.LAYERS, C.INTERMEDIATE) % 7
+        meta = {"selection": "top", "calibration": {"manifest_sha256": "m", "unit": "subset_0", "unit_sha256": "u"}}
+        top = select_supports(scores, k=C.K, **SHAPE)
+        write_scoring_artifacts(self.dir / "s", scores, top, metadata=meta)
+        load = lambda d, arm="importance": h01_arms.load_support_with_provenance(arm, d / "support.json",
+                                                                                 d / "manifest.json")
+        payload, record = load(self.dir / "s")
+        self.assertIs(record["scores_verified"], True)
+        h01_arms.check_record("importance", record)
+        # a manifest that names a support which is not the top-k of its scores
+        bottom = select_supports(-scores, k=C.K, **SHAPE)
+        write_scoring_artifacts(self.dir / "x", scores, bottom, metadata=meta)
+        with self.assertRaisesRegex(ValueError, "not the top-k selection of its recorded scores"):
+            load(self.dir / "x")
+        # the low arm is the bottom-k selection of the same scores
+        write_scoring_artifacts(self.dir / "b", scores, bottom, metadata=dict(meta, selection="bottom"))
+        self.assertIs(load(self.dir / "b", "low")[1]["scores_verified"], True)
+        # scores replaced after the manifest was written
+        torch.save(scores + 1, self.dir / "s" / "scores.pt")
+        with self.assertRaisesRegex(ValueError, "scores_sha256"):
+            load(self.dir / "s")
+        (self.dir / "s" / "scores.pt").unlink()
+        with self.assertRaisesRegex(ValueError, "requires the scores file"):
+            load(self.dir / "s")
+        with self.assertRaisesRegex(ValueError, "complete support provenance"):  # unverified record
+            h01_arms.check_record("importance", dict(record, scores_verified=None))
+
     def test_h01_train_records_the_declared_arm(self):
         manifest = h01_arms.write_random_support(self.dir / "r", 7001, **SHAPE, k=C.K)
         seen = {}

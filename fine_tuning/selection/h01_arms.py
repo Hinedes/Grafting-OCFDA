@@ -57,8 +57,11 @@ def write_random_support(output_dir: str | Path, seed: int, **shape: int) -> dic
     return manifest
 
 
-def support_provenance(arm: str, payload: Mapping[str, Any], manifest: Mapping[str, Any]) -> dict[str, Any]:
-    """Check that ``manifest`` binds ``payload`` to ``arm``; return the provenance record for checkpoint metadata."""
+def support_provenance(arm: str, payload: Mapping[str, Any], manifest: Mapping[str, Any],
+                       scores: str | Path | None = None) -> dict[str, Any]:
+    """Check that ``manifest`` binds ``payload`` to ``arm``; return the provenance record for checkpoint metadata.
+
+    For a scored arm, ``scores`` (the scores.pt the manifest hashes) additionally proves the support is its selection."""
 
     method_name(arm)
     digest = support_sha256(payload)
@@ -86,13 +89,55 @@ def support_provenance(arm: str, payload: Mapping[str, Any], manifest: Mapping[s
         raise ValueError(f"the {arm} arm requires a support scored from a hashed calibration unit")
     record.update(scores_sha256=manifest.get("scores_sha256"),
                   calibration={key: calibration[key] for key in ("manifest_sha256", "unit", "unit_sha256")})
+    if scores is not None:
+        record["scores_verified"] = _verify_scored_support(arm, payload, manifest, scores)
     return record
 
 
+def _verify_scored_support(arm: str, payload: Mapping[str, Any], manifest: Mapping[str, Any], scores_path: Path) -> bool:
+    """The support must be the top/bottom-k selection of the scores file its manifest names (CPU, no model)."""
+
+    import torch
+
+    from .h01_scorer import select_supports
+
+    if hashlib.sha256(Path(scores_path).read_bytes()).hexdigest() != manifest.get("scores_sha256"):
+        raise ValueError(f"{scores_path} does not match the scoring manifest's scores_sha256")
+    scores = torch.load(scores_path, map_location="cpu", weights_only=True)
+    if not isinstance(scores, torch.Tensor):
+        raise ValueError(f"{scores_path} does not hold a scores tensor")
+    derived = select_supports(scores if ARM_SELECTION[arm] == "top" else -scores, k=payload["k"],
+                              num_layers=payload["num_layers"], hidden_size=payload["hidden_size"],
+                              intermediate_size=payload["intermediate_size"], geometry="aligned")
+    if support_sha256(derived) != support_sha256(payload):
+        raise ValueError(f"the {arm} support is not the {ARM_SELECTION[arm]}-k selection of its recorded scores")
+    return True
+
+
+def check_record(arm: str, record: Any) -> None:
+    """Structural check of a provenance record handed to train() (the CLI path builds it with support_provenance)."""
+
+    ok = isinstance(record, Mapping) and record.get("arm") == arm and isinstance(record.get("support_sha256"), str) \
+        and len(record["support_sha256"]) == 64
+    if ok and arm == "random":
+        ok = record.get("support_manifest_format") == RANDOM_MANIFEST_FORMAT and type(record.get("seed")) is int
+    elif ok:
+        calibration = record.get("calibration")
+        ok = record.get("support_manifest_format") == SCORE_MANIFEST_FORMAT and record.get("scores_verified") is True \
+            and isinstance(calibration, Mapping) and {"manifest_sha256", "unit", "unit_sha256"} <= set(calibration)
+    if not ok:
+        raise ValueError(f"H01-GSELECT requires a complete support provenance record for the {arm!r} arm")
+
+
 def load_support_with_provenance(arm: str, support_json: str | Path, support_manifest: str | Path) -> tuple[dict, dict]:
+    """The file path h01_train uses; a scored arm's scores.pt (written beside its manifest by h01_score) is verified."""
+
     payload = read_support(support_json)
     manifest = json.loads(Path(support_manifest).read_text(encoding="utf-8"))
-    return payload, support_provenance(arm, payload, manifest)
+    scores = None if arm == "random" else Path(support_manifest).with_name("scores.pt")
+    if scores is not None and not scores.is_file():
+        raise ValueError(f"the {arm} arm requires the scores file {scores} named by its scoring manifest")
+    return payload, support_provenance(arm, payload, manifest, scores=scores)
 
 
 def main() -> None:
