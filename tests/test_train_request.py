@@ -223,7 +223,7 @@ def test_ordinary_path_does_not_load_gselect(host, tmp_path):
             f"    rc = main(['train', {model_dir!r}, {data!r}, '--steps', '1', '--k', '4', '--max-length', '32',"
             f" '--output-dir', {str(tmp_path / 'g')!r}])\n"
             "loaded = sorted(m for m in sys.modules if m.startswith(('fine_tuning.selection', "
-            "'fine_tuning.protocol.h01', 'fine_tuning.train.finetune')))\n"
+            "'fine_tuning.train.finetune')))\n"
             "print('RC', rc, 'LOADED', loaded)\n")
     run = subprocess.run([sys.executable, "-c", code], cwd=REPO, capture_output=True, text=True,
                          env=dict(os.environ, PYTHONPATH=REPO))

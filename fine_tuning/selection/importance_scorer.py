@@ -16,7 +16,7 @@ from typing import Any, Callable, Iterable, Mapping
 
 import torch
 
-from ..protocol.h01_objective import count_labels, count_shifted
+from .objective import count_labels, count_shifted
 from ..graft.h01_support import (
     PROJECTIONS,
     canonical_support,

@@ -22,7 +22,7 @@ from typing import Any, Mapping
 
 import torch
 
-from ..selection.calibration import NCURVE_DRAWS, NCURVE_SIZES, SUBSETS
+from .calibration import NCURVE_DRAWS, NCURVE_SIZES, SUBSETS
 from ..graft.h01_support import read_support
 
 RANDOM_SEEDS = tuple(range(7001, 7001 + SUBSETS))  # section 7.2: R_B = 6 random supports, seeds 7001..7006

@@ -23,7 +23,7 @@ from transformers import AutoModelForCausalLM, AutoTokenizer, DataCollatorForSeq
 
 from ..foundation.hosts import TRUST_REMOTE_CODE
 from .calibration import manifest_sha256, materialize, read_manifest
-from ..protocol.h01_objective import LIntendedCollator, encode_calibration_examples
+from .objective import LIntendedCollator, encode_calibration_examples
 from .importance_scorer import score_batches, select_supports, write_scoring_artifacts
 from ..graft.h01_support import assert_support_matches_model, read_support, support_sha256
 

@@ -30,7 +30,7 @@ from typing import Any, Iterable, Mapping
 import torch
 import torch.nn.functional as F
 
-from ..protocol.h01_objective import count_labels
+from .objective import count_labels
 from ..graft.h01_support import PROJECTIONS
 
 PROBE_RANKS = (1, 2048, 4096, 8192)  # 1-based ranks within each layer (descending score, lowest-index tie-break)
@@ -250,7 +250,7 @@ def main() -> None:
     from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer, DataCollatorForSeq2Seq
 
     from .calibration import manifest_sha256, materialize, read_manifest
-    from ..protocol.h01_objective import LIntendedCollator, encode_calibration_examples
+    from .objective import LIntendedCollator, encode_calibration_examples
     from .importance_scorer import score_batches
     from ..foundation.hosts import TRUST_REMOTE_CODE
 

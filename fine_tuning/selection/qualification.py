@@ -18,7 +18,7 @@ verdict is ``insufficient_evidence`` and the field is listed under ``unverified`
 No model, tokenizer or GPU is loaded by qualification; ``scores_verified`` is the one check that reads tensors (a CPU
 ``scores.pt``), and the checkpoint check reads only the stored support index buffers.
 
-  python -m fine_tuning.protocol.h01_admission CHECKPOINT_DIR [--split SIZE SEED] [--unit U ...] [--k K]
+  python -m fine_tuning.selection.qualification CHECKPOINT_DIR [--split SIZE SEED] [--unit U ...] [--k K]
       [--support-json FILE] [--support-manifest FILE] [--scores FILE] [--calibration-manifest FILE] [--no-checkpoint]
 reads metadata files only (no model, no tokenizer) and prints the report, the evidence map and the verdict.
 """
@@ -30,7 +30,7 @@ import json
 import os
 from typing import Any, Mapping, Sequence
 
-from .b1_constants import B1_OCFDA_K, H01_PROTOCOL, H01_VAL_SET_SIZE, H01_VAL_SPLIT_SEED
+from ..protocol.b1_constants import B1_OCFDA_K, H01_PROTOCOL, H01_VAL_SET_SIZE, H01_VAL_SPLIT_SEED
 
 METADATA_NAME = "supertuning_config.json"  # fine_tuning.train.checkpoints.METADATA_NAME
 
@@ -160,7 +160,7 @@ def _manifest(files: Mapping[str, str]) -> dict[str, Any]:
 def _arm_of(manifest: Mapping[str, Any]) -> Any:
     """The arm a support manifest names: its own field for the random arm, its selection for a scoring manifest."""
 
-    from ..selection.arms import ARM_SELECTION, RANDOM_MANIFEST_FORMAT
+    from .arms import ARM_SELECTION, RANDOM_MANIFEST_FORMAT
 
     if manifest.get("format") == RANDOM_MANIFEST_FORMAT:
         return manifest.get("arm")
@@ -172,7 +172,7 @@ def _arm_of(manifest: Mapping[str, Any]) -> Any:
 def _from_manifest(files: Mapping[str, str], metadata: Mapping[str, Any]) -> dict[str, Any]:
     """The arm, the support digest and the manifest's own canonical hash, from the manifest file."""
 
-    from ..selection.arms import _manifest_sha256
+    from .arms import _manifest_sha256
 
     manifest = _manifest(files)
     arm = _arm_of(manifest)
@@ -198,7 +198,7 @@ def _from_binding(files: Mapping[str, str], metadata: Mapping[str, Any]) -> dict
     """The manifest binding this support to this arm: the random arm's draw from its seed, and the scored selection."""
 
     from ..graft.h01_support import read_support
-    from ..selection.arms import support_provenance
+    from .arms import support_provenance
 
     manifest = _manifest(files)
     arm = _arm_of(manifest)
@@ -214,7 +214,7 @@ def _from_binding(files: Mapping[str, str], metadata: Mapping[str, Any]) -> dict
 def _from_calibration(files: Mapping[str, str], metadata: Mapping[str, Any]) -> dict[str, Any]:
     """The calibration custody fields from the calibration manifest the scores were taken from."""
 
-    from ..selection.calibration import manifest_sha256, manifest_split, read_manifest
+    from .calibration import manifest_sha256, manifest_split, read_manifest
 
     manifest = read_manifest(files["calibration_manifest"])
     digest = manifest_sha256(manifest)

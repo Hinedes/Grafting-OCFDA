@@ -17,9 +17,9 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 import tests.test_scorer_ocfda_coupling as C  # noqa: E402
-from fine_tuning.protocol import h01_gate0
+from fine_tuning.selection import gate0
 from fine_tuning.selection import arms, calibration, finite_difference
-from fine_tuning.protocol.h01_objective import count_labels  # noqa: E402
+from fine_tuning.selection.objective import count_labels  # noqa: E402
 from fine_tuning.selection.importance_scorer import score_batches, select_supports  # noqa: E402
 from fine_tuning.graft.h01_support import read_support, write_support  # noqa: E402
 
@@ -418,7 +418,7 @@ class ScoringCliCustody(unittest.TestCase):
         self.assertEqual(cal["items"], self.calibration["units"]["ncurve_n25_d0"])
         self.assertEqual(manifest["metadata"]["calibration_items"], 25)
         self.assertEqual(manifest["metadata"]["retained_supports"], [self.random_manifest["support_sha256"]])
-        self.assertEqual(manifest["retained_sha256"], h01_gate0._sha(self.top / "retained.pt"))
+        self.assertEqual(manifest["retained_sha256"], gate0._sha(self.top / "retained.pt"))
 
     def test_selection_and_retention(self):
         scores = torch.load(self.top / "scores.pt")
@@ -451,7 +451,7 @@ class ScoringCliCustody(unittest.TestCase):
 
 class Gate0PlanAndMetrics(unittest.TestCase):
     def test_plan_order_and_retention(self):
-        steps = h01_gate0.plan("/r", python="py")
+        steps = gate0.plan("/r", python="py")
         names = [s["name"] for s in steps]
         self.assertEqual(len(steps), 1 + 6 + 2 + 6 + 1 + 25 + 3)
         self.assertEqual(names[:9], ["calibration"] + [f"random_{s}" for s in range(7001, 7007)]
@@ -463,17 +463,17 @@ class Gate0PlanAndMetrics(unittest.TestCase):
         self.assertIn("/r/random/seed_7003/support.json", steps[names.index("score_subset_2")]["cmd"])
 
     def test_plan_is_not_executed_without_the_flag(self):
-        with mock.patch.object(h01_gate0, "execute") as run, mock.patch.object(sys, "argv", ["g", "--output-root",
+        with mock.patch.object(gate0, "execute") as run, mock.patch.object(sys, "argv", ["g", "--output-root",
                                                                                              "/r"]), \
                 mock.patch("builtins.print"):
-            h01_gate0.main()
+            gate0.main()
         run.assert_not_called()
 
     def _tree(self, root: Path):
         gen = torch.Generator().manual_seed(0)
         shape = dict(SHAPE, k=C.K)
         randoms = {}
-        for seed in h01_gate0.RANDOM_SEEDS:
+        for seed in gate0.RANDOM_SEEDS:
             arms.write_random_support(root / "random" / f"seed_{seed}", seed, **shape)
             randoms[seed] = read_support(root / "random" / f"seed_{seed}" / "support.json")
         names = ["pool_run1", "pool_run2", "diagnostic"] + [f"subset_{k}" for k in range(6)] + [
@@ -497,7 +497,7 @@ class Gate0PlanAndMetrics(unittest.TestCase):
                               "down_proj": torch.randn(C.HIDDEN, len(ch), generator=gen)}
             return out
 
-        for k, seed in enumerate(h01_gate0.RANDOM_SEEDS):
+        for k, seed in enumerate(gate0.RANDOM_SEEDS):
             torch.save(retained([supports[f"subset_{k}"], randoms[seed]]), root / "score" / f"subset_{k}" / "retained.pt")
         torch.save(retained([supports[f"subset_{k}"] for k in range(6)] + list(randoms.values())),
                    root / "score" / "diagnostic" / "retained.pt")
@@ -511,7 +511,7 @@ class Gate0PlanAndMetrics(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             supports = self._tree(root)
-            result = h01_gate0.metrics(root)
+            result = gate0.metrics(root)
             self.assertTrue(result["gate0_passed"], result["gate0_checks"])
             self.assertEqual(len(result["stability"]["pairwise_jaccard"]), 15)
             d = torch.load(root / "score" / "diagnostic" / "retained.pt")
@@ -528,7 +528,7 @@ class Gate0PlanAndMetrics(unittest.TestCase):
             self.assertAlmostEqual(row["delta_L_D"], -5e-4 * dot, places=7)
             torch.save(torch.load(root / "score" / "pool_run1" / "scores.pt") * (1 + 1e-7),
                        root / "score" / "pool_run2" / "scores.pt")
-            self.assertFalse(h01_gate0.metrics(root)["gate0_checks"]["deterministic"])
+            self.assertFalse(gate0.metrics(root)["gate0_checks"]["deterministic"])
 
 
 if __name__ == "__main__":

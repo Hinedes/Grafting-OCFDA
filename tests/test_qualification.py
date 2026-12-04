@@ -13,7 +13,7 @@ import torch
 from safetensors.torch import save_file
 
 from fine_tuning.graft.h01_support import read_support, support_sha256
-from fine_tuning.protocol import h01_admission as A
+from fine_tuning.selection import qualification as A
 from fine_tuning.selection import arms, calibration as cal
 from fine_tuning.selection.calibration import split_identity
 from fine_tuning.selection.importance_scorer import select_supports, write_scoring_artifacts

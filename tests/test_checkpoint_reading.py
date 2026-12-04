@@ -1,6 +1,6 @@
 """READING: H01 checkpoint admission checks k as a representation, not B1's protocol value 57 (owner O1b).
 
-H01 metadata stays a frozen *scientific* contract: ``h01_admission.qualify`` still reports a k other than 57 as
+H01 metadata stays a frozen *scientific* contract: ``qualification.qualify`` still reports a k other than 57 as
 ``not_qualified``. Only the reader stops conflating k=57 (B1's protocol value) with the OCFDA *format* requirement, which
 is any 0 < k <= intermediate_size. A general (protocol-less) OCFDA format-version-1 checkpoint is read by representation:
 its support mapping, k, geometry and optional seed are all reconstruction needs.
@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fine_tuning.graft.graft_artifact import save_graft
 from fine_tuning.graft.ocfda import get_ocfda_model
-from fine_tuning.protocol import h01_admission as A
+from fine_tuning.selection import qualification as A
 from fine_tuning.selection.calibration import split_identity
 from fine_tuning.train import checkpoints, finetune
 

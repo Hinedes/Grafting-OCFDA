@@ -22,7 +22,7 @@ from transformers import AutoTokenizer, DataCollatorForSeq2Seq, LlamaConfig, Lla
 
 import fine_tuning.train.finetune as finetune
 import fine_tuning.gperf.training as gperf_training  # G-PERF selects the Trainer for the eager head
-from fine_tuning.protocol.h01_objective import (
+from fine_tuning.selection.objective import (
     LIntendedCollator,
     count_labels,
     count_shifted,
@@ -312,12 +312,12 @@ class TrainPipelineTests(unittest.TestCase):
 
     def test_new_h01_checkpoint_carries_the_provenance_its_protocol_requires(self):
         """D2/D3: a checkpoint train() writes has every required field, including its effective split."""
-        from fine_tuning.protocol import h01_admission
+        from fine_tuning.selection import qualification
 
         out = Path(self.tmp.name) / "saved"
         self._h01_save(out)
-        metadata = json.loads((out / h01_admission.METADATA_NAME).read_text())
-        self.assertEqual(h01_admission.missing_required(metadata), [])
+        metadata = json.loads((out / qualification.METADATA_NAME).read_text())
+        self.assertEqual(qualification.missing_required(metadata), [])
         self.assertEqual(metadata["validation_split"], split_identity([], 0, 42))
         self.assertEqual(metadata["admissible_calibration_units"], ["pool"])
         self.assertEqual(metadata["support_provenance"]["calibration"]["unit"], "pool")
@@ -328,7 +328,7 @@ class TrainPipelineTests(unittest.TestCase):
         with mock.patch.object(finetune, "_h01_metadata", drop), \
                 self.assertRaisesRegex(RuntimeError, "lacks required provenance"):
             self._h01_save(bad)
-        self.assertFalse((bad / h01_admission.METADATA_NAME).exists())
+        self.assertFalse((bad / qualification.METADATA_NAME).exists())
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from fine_tuning.protocol.h01_objective import (
+from fine_tuning.selection.objective import (
     LIntendedCollator,
     count_labels,
     count_shifted,
