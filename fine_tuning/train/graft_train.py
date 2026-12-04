@@ -16,6 +16,7 @@ from typing import Any, Iterable, Mapping, Optional
 
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
+from ..foundation.hosts import TRUST_REMOTE_CODE
 
 from ..graft.graft_artifact import save_graft
 from ..graft.ocfda import get_ocfda_model
@@ -186,14 +187,14 @@ def train_graft(
             model_id,
             revision=revision,
             torch_dtype=resolved_dtype,
-            trust_remote_code=True,
+            trust_remote_code=TRUST_REMOTE_CODE,
             local_files_only=local_files_only,
         )
     if tokenizer is None:
         tokenizer = AutoTokenizer.from_pretrained(
             model_id,
             revision=revision,
-            trust_remote_code=True,
+            trust_remote_code=TRUST_REMOTE_CODE,
             local_files_only=local_files_only,
         )
     model.to(resolved_device)

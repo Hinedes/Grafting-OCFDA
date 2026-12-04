@@ -17,6 +17,7 @@ from datasets import load_dataset
 from peft import LoraConfig, get_peft_model, get_peft_model_state_dict
 from transformers import AutoModelForCausalLM, AutoTokenizer, Trainer
 from transformers.trainer_utils import get_last_checkpoint
+from ..foundation.hosts import TRUST_REMOTE_CODE
 
 from dense_plus_sparse_linear import get_dense_plus_sparse_model, get_sparse_dense_model_state_dict
 from dense_plus_sparse_linear_plus_lora import (
@@ -326,7 +327,7 @@ def train(
             load_in_8bit=load_8bit,
             torch_dtype=model_dtype,
             device_map=device_map,
-            trust_remote_code=True,
+            trust_remote_code=TRUST_REMOTE_CODE,
             **revision_kwargs,
         )
     else:
@@ -335,12 +336,12 @@ def train(
             load_in_8bit=False,
             torch_dtype=model_dtype,
             device_map=device_map,
-            trust_remote_code=True,
+            trust_remote_code=TRUST_REMOTE_CODE,
             attn_implementation=attn_implementation,
             **revision_kwargs,
         )
 
-    tokenizer = AutoTokenizer.from_pretrained(base_model, trust_remote_code=True, **tokenizer_revision_kwargs)
+    tokenizer = AutoTokenizer.from_pretrained(base_model, trust_remote_code=TRUST_REMOTE_CODE, **tokenizer_revision_kwargs)
 
     tokenizer.pad_token_id = (
         0  # unk. we want this to be different from the eos token

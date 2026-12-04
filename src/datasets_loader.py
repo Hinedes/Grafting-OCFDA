@@ -8,6 +8,7 @@ import random
 import numpy as np
 import torch
 from datasets import load_dataset
+from fine_tuning.foundation.hosts import TRUST_REMOTE_CODE
 
 LOADER_CACHE_VERSION = "v2"
 
@@ -27,8 +28,8 @@ class TokenizerWrapper:
 # Load and process wikitext2 dataset
 def get_wikitext2(nsamples, seed, seqlen, tokenizer):
     # Load train and test datasets
-    traindata = load_dataset('wikitext', 'wikitext-2-raw-v1', split='train', trust_remote_code=True)
-    testdata = load_dataset('wikitext', 'wikitext-2-raw-v1', split='test', trust_remote_code=True)
+    traindata = load_dataset('wikitext', 'wikitext-2-raw-v1', split='train', trust_remote_code=TRUST_REMOTE_CODE)
+    testdata = load_dataset('wikitext', 'wikitext-2-raw-v1', split='test', trust_remote_code=TRUST_REMOTE_CODE)
 
     # Encode datasets
     trainenc = tokenizer(" ".join(traindata['text']), return_tensors='pt')
@@ -57,9 +58,9 @@ def get_wikitext2(nsamples, seed, seqlen, tokenizer):
 def get_c4(nsamples, seed, seqlen, tokenizer):
     # Load train and validation datasets
     traindata = load_dataset('allenai/c4', data_files={'train': 'en/c4-train.00000-of-01024.json.gz'},
-                             split='train', trust_remote_code=True)
+                             split='train', trust_remote_code=TRUST_REMOTE_CODE)
     valdata = load_dataset('allenai/c4', data_files={'validation': 'en/c4-validation.00000-of-00008.json.gz'},
-                           split='validation', trust_remote_code=True)
+                           split='validation', trust_remote_code=TRUST_REMOTE_CODE)
 
     # Generate samples from training set
     random.seed(seed)

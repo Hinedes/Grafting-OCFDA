@@ -14,6 +14,7 @@ import transformers
 from datasets import load_dataset
 from peft import LoraConfig, get_peft_model, get_peft_model_state_dict
 from transformers import AutoModelForCausalLM, AutoTokenizer, Trainer
+from ..foundation.hosts import TRUST_REMOTE_CODE
 
 from dense_plus_sparse_linear import (
     get_dense_plus_sparse_model,
@@ -225,7 +226,7 @@ def save_profile_checkpoint(
 
 
 def make_tokenizer(base_model: str):
-    tokenizer = AutoTokenizer.from_pretrained(base_model, trust_remote_code=True)
+    tokenizer = AutoTokenizer.from_pretrained(base_model, trust_remote_code=TRUST_REMOTE_CODE)
     tokenizer.pad_token_id = 0
     tokenizer.padding_side = "left"
     return tokenizer
@@ -296,7 +297,7 @@ def build_model_and_optimizer(
         load_in_8bit=False,
         torch_dtype=dtype,
         device_map={"": int(os.environ.get("LOCAL_RANK", 0))},
-        trust_remote_code=True,
+        trust_remote_code=TRUST_REMOTE_CODE,
         attn_implementation=args.attn_implementation,
     )
     model.config.use_cache = False

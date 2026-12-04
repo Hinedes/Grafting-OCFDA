@@ -5,6 +5,7 @@ import sys
 
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
+from ..foundation.hosts import TRUST_REMOTE_CODE
 
 from ..foundation.resources import REPO_DIR, TRAIN_SET_DIR  # noqa: E402
 
@@ -107,7 +108,7 @@ def main():
     else:
         device = torch.device("cpu")
 
-    tokenizer = AutoTokenizer.from_pretrained(args.model, trust_remote_code=True)
+    tokenizer = AutoTokenizer.from_pretrained(args.model, trust_remote_code=TRUST_REMOTE_CODE)
     tokenizer.pad_token_id = 0
     tokenizer.padding_side = "left"
 
@@ -116,7 +117,7 @@ def main():
         load_in_8bit=False,
         torch_dtype=torch.float16 if device.type == "cuda" else torch.float32,
         device_map={"": 0} if device.type == "cuda" else None,
-        trust_remote_code=True,
+        trust_remote_code=TRUST_REMOTE_CODE,
         attn_implementation=args.attn_implementation,
     )
     model.eval()

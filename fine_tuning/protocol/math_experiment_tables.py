@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 import torch
 from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
+from ..foundation.hosts import TRUST_REMOTE_CODE
 
 from ..foundation.resources import DATASET_DIR, REPO_DIR, TRAIN_SET_DIR  # noqa: E402
 
@@ -469,7 +470,7 @@ def rank_equivalent_sparse_rate(
 ) -> float:
     if override is not None:
         return override
-    config = AutoConfig.from_pretrained(model_name, trust_remote_code=True)
+    config = AutoConfig.from_pretrained(model_name, trust_remote_code=TRUST_REMOTE_CODE)
     shapes = llama_module_shapes(config, target_modules)
     total_lora_params = sum(lora_r * (out_features + in_features) for out_features, in_features in shapes)
     total_dense_params = sum(out_features * in_features for out_features, in_features in shapes)
@@ -592,7 +593,7 @@ def parse_method(method: str) -> Tuple[str, str, float]:
 
 def build_budget_plan(args, spec: RunSpec, target_modules: List[str]) -> dict:
     config_kwargs = {"revision": args.model_revision} if getattr(args, "model_revision", "") else {}
-    config = AutoConfig.from_pretrained(spec.model, trust_remote_code=True, **config_kwargs)
+    config = AutoConfig.from_pretrained(spec.model, trust_remote_code=TRUST_REMOTE_CODE, **config_kwargs)
     shapes = llama_module_shapes(config, target_modules)
     target_dense_params = sum(out_features * in_features for out_features, in_features in shapes)
     reference_lora_params = lora_param_count(shapes, spec.lora_r)
@@ -764,7 +765,7 @@ def train_one_run(args, spec: RunSpec, budget_plan: dict, target_modules: List[s
         tokenizer_kwargs = {}
         if getattr(args, "tokenizer_revision", "") or getattr(args, "model_revision", ""):
             tokenizer_kwargs["revision"] = getattr(args, "tokenizer_revision", "") or getattr(args, "model_revision", "")
-        tokenizer = AutoTokenizer.from_pretrained(spec.model, trust_remote_code=True, **tokenizer_kwargs)
+        tokenizer = AutoTokenizer.from_pretrained(spec.model, trust_remote_code=TRUST_REMOTE_CODE, **tokenizer_kwargs)
         tokenizer.pad_token_id = 0
         tokenizer.padding_side = "left"
         base_dtype = torch.bfloat16 if getattr(args, "bf16", False) else torch.float16
@@ -778,7 +779,7 @@ def train_one_run(args, spec: RunSpec, budget_plan: dict, target_modules: List[s
             load_in_8bit=False,
             torch_dtype=base_dtype,
             device_map={"": int(os.environ.get("LOCAL_RANK", 0))} if torch.cuda.is_available() else None,
-            trust_remote_code=True,
+            trust_remote_code=TRUST_REMOTE_CODE,
             attn_implementation="sdpa",
             **model_kwargs,
         )

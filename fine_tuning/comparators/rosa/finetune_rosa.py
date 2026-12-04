@@ -11,6 +11,7 @@ import transformers
 from datasets import load_dataset
 from transformers import AutoModelForCausalLM, AutoTokenizer, Trainer
 from transformers.trainer_utils import get_last_checkpoint
+from ...foundation.hosts import TRUST_REMOTE_CODE
 
 REPO_DIR = Path(__file__).resolve().parents[3]
 if str(REPO_DIR) not in sys.path:
@@ -183,7 +184,7 @@ def train(
             load_in_8bit=load_8bit,
             torch_dtype=model_dtype,
             device_map=device_map,
-            trust_remote_code=True,
+            trust_remote_code=TRUST_REMOTE_CODE,
         )
     else:
         model = AutoModelForCausalLM.from_pretrained(
@@ -191,11 +192,11 @@ def train(
             load_in_8bit=False,
             torch_dtype=model_dtype,
             device_map=device_map,
-            trust_remote_code=True,
+            trust_remote_code=TRUST_REMOTE_CODE,
             attn_implementation=attn_implementation
         )
 
-    tokenizer = AutoTokenizer.from_pretrained(base_model, trust_remote_code=True)
+    tokenizer = AutoTokenizer.from_pretrained(base_model, trust_remote_code=TRUST_REMOTE_CODE)
 
     tokenizer.pad_token_id = (
         0  # unk. we want this to be different from the eos token

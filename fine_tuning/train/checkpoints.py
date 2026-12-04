@@ -11,6 +11,7 @@ import torch
 from peft import PeftModel
 from safetensors.torch import load_file
 from transformers import AutoModelForCausalLM, AutoTokenizer
+from ..foundation.hosts import TRUST_REMOTE_CODE
 
 from dense_plus_sparse_linear import get_dense_plus_sparse_model
 from dense_plus_sparse_linear_plus_lora import get_dense_plus_sparse_plus_lora_model
@@ -257,7 +258,7 @@ def load_checkpoint(
     tokenizer_source = checkpoint_dir if os.path.exists(os.path.join(checkpoint_dir, "tokenizer_config.json")) else base_model
     tokenizer_revision = metadata.get("tokenizer_revision")
     tokenizer_kwargs = {"revision": tokenizer_revision} if tokenizer_revision and tokenizer_source == base_model else {}
-    tokenizer = AutoTokenizer.from_pretrained(tokenizer_source, trust_remote_code=True, **tokenizer_kwargs)
+    tokenizer = AutoTokenizer.from_pretrained(tokenizer_source, trust_remote_code=TRUST_REMOTE_CODE, **tokenizer_kwargs)
     tokenizer.pad_token_id = 0
     tokenizer.padding_side = "left"
 
@@ -266,13 +267,13 @@ def load_checkpoint(
             checkpoint_dir,
             torch_dtype=torch_dtype,
             device_map=device_map,
-            trust_remote_code=True,
+            trust_remote_code=TRUST_REMOTE_CODE,
         )
     else:
         model_kwargs = {
             "torch_dtype": torch_dtype,
             "device_map": device_map,
-            "trust_remote_code": True,
+            "trust_remote_code": TRUST_REMOTE_CODE,
         }
         if metadata.get("model_revision"):
             model_kwargs["revision"] = metadata["model_revision"]
