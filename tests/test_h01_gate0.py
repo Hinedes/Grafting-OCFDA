@@ -87,6 +87,24 @@ class CalibrationCustody(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "recorded hash"):
             h01_calibration.materialize(forged, "subset_2", str(tampered))
 
+    def test_validation_split_record_is_rechecked(self):
+        """G6c: the split the pool excludes is re-checked on read and recomputed against the source on use."""
+        for field, value in (("size", 121), ("split_seed", 43), ("indices_sha256", "0" * 64)):
+            bad = json.loads(json.dumps(self.manifest))
+            bad["validation"][field] = value
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "validation split record"):
+                h01_calibration.check_manifest(bad)
+        # a self-consistent record of the wrong split: swap one held-out index for one outside pool and split
+        forged = json.loads(json.dumps(self.manifest))
+        taken = set(forged["units"]["pool"]) | set(forged["validation"]["indices"])
+        outside = next(i for i in range(forged["source"]["records"]) if i not in taken)
+        forged["validation"]["indices"] = sorted(forged["validation"]["indices"][1:] + [outside])
+        forged["validation"]["indices_sha256"] = h01_calibration._sha256(
+            h01_calibration._canonical(forged["validation"]["indices"]))
+        h01_calibration.check_manifest(forged)
+        with self.assertRaisesRegex(ValueError, "not train\\(\\)'s split"):
+            h01_calibration.materialize(forged, "subset_2")
+
 
 class FiniteDifferenceReference(unittest.TestCase):
     @classmethod

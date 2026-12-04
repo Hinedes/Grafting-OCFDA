@@ -141,6 +141,10 @@ def check_manifest(manifest: Mapping[str, Any], *, heldout_instructions: set[str
     parts = subsets + [diagnostic, reserve]
     if sum(len(p) for p in parts) != POOL_SIZE or set().union(*parts) != pool:
         raise ValueError("subsets, diagnostic and reserve do not partition the pool")
+    recorded = manifest["validation"]
+    if (recorded.get("size"), recorded.get("split_seed")) != (VAL_SET_SIZE, VAL_SPLIT_SEED) \
+            or len(validation) != VAL_SET_SIZE or recorded.get("indices_sha256") != _sha256(_canonical(recorded["indices"])):
+        raise ValueError("validation split record does not match H01's split (size, seed, indices hash)")
     if pool & validation:
         raise ValueError("calibration pool intersects the training validation split")
     if not set(units["fd_probe"]) <= diagnostic:
@@ -185,9 +189,12 @@ def materialize(manifest: Mapping[str, Any], unit: str, train_data: str | None =
         raise KeyError(f"unknown calibration unit {unit!r}")
     if unit == "reserve":
         raise ValueError("the reserve is recorded for custody only and is never materialized")
-    raw = Path(train_data or manifest["source"]["path"]).read_bytes()
+    source = Path(train_data or manifest["source"]["path"])
+    raw = source.read_bytes()
     if _sha256(raw) != manifest["source"]["sha256"]:
         raise ValueError("calibration source file does not match the manifest hash")
+    if finetune_validation_indices(str(source)) != sorted(manifest["validation"]["indices"]):
+        raise ValueError("recorded validation indices are not train()'s split of the verified source")
     records = json.loads(raw)
     out = []
     for i in manifest["units"][unit]:
