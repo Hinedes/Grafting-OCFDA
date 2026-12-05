@@ -255,7 +255,7 @@ other artifact with `attach_graft` on a fresh host instead.
 
 An installed Graft affects every prompt. On Llama-3.2-1B, aligned OCFDA, the
 macro score over PIQA, HellaSwag, and ARC-Easy fell 3.54 pp against the frozen
-base (3 seeds, `b1-evidence-v1`). `detach_graft` returns the host output
+base (3 seeds, B1 code at commit `f12a398`). `detach_graft` returns the host output
 exactly, so that change goes away with it.
 
 Loading the original B1 manifests with `strict_b1=True` depends on
@@ -279,8 +279,8 @@ Math17K, Llama-3.2-1B, 3 seeds, 805 held-out questions. Aligned OCFDA reached
 accuracies; the frozen base scored 9.94%. Aligned support beat independent
 support by 4.16 pp on average, in 3 of 3 matched pairs. This is one model/task
 setting. It does not establish superiority over LoRA or any other method. The
-results are tagged `b1-evidence-v1` in this repository; the full run record is
-kept separately.
+results come from the code at commit `f12a398`; the full run record is kept
+separately.
 
 ## Credits and license
 
