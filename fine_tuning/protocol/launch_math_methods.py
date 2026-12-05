@@ -7,24 +7,19 @@ import sys
 import time
 from typing import Dict, Iterable, List, Optional, Tuple
 
-from .math_experiment_tables import DEFAULT_METHODS, MATH_BENCHMARKS, parse_csv_list, save_tables
+from .math_experiment_tables import (
+    DEFAULT_METHODS,
+    MATH_BENCHMARKS,
+    parse_csv_list,
+    read_jsonl,
+    save_tables,
+)
 
 
 
 
 def safe_name(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]+", "_", value)
-
-
-def read_jsonl(path: str) -> List[dict]:
-    if not os.path.exists(path):
-        return []
-    rows = []
-    with open(path, "r") as f:
-        for line in f:
-            if line.strip():
-                rows.append(json.loads(line))
-    return rows
 
 
 def write_jsonl(path: str, rows: Iterable[dict]) -> None:

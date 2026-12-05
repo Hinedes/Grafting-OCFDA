@@ -35,6 +35,7 @@ from .math_experiment_tables import (
     build_budget_plan,
     parse_csv_list,
     parse_method,
+    read_jsonl,
 )
 
 DEFAULT_METHODS = (
@@ -537,17 +538,6 @@ def append_jsonl(path: str, row: dict) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "a") as f:
         f.write(json.dumps(row, sort_keys=True) + "\n")
-
-
-def read_jsonl(path: str) -> List[dict]:
-    if not os.path.exists(path):
-        return []
-    rows = []
-    with open(path, "r") as f:
-        for line in f:
-            if line.strip():
-                rows.append(json.loads(line))
-    return rows
 
 
 def write_csv(path: str, rows: List[dict]) -> None:
