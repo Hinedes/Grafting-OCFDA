@@ -1,8 +1,4 @@
-"""The Alpaca prompt template the evaluator scores.
-
-``generate_prompt`` renders an instruction and an optional input as the ``### Instruction:`` (with ``### Input:``
-when an input is given) and ``### Response:`` prompt used by exact-answer evaluation.
-"""
+"""The Alpaca prompt template the evaluator scores."""
 
 from typing import Optional
 

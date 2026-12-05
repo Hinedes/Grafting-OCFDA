@@ -108,8 +108,8 @@ def main() -> None:
 def resolve_decode_backend(requested: str, metadata: dict, generation_batch_size: int):
     """(backend, reason): 'auto' becomes 'gperf' only where the backend can apply at all; otherwise 'reference'
     and the reason. Unbatched generation never reaches the backend (eval_model calls the reference path), so an
-    explicit 'gperf' resolves to reference too, before any evaluator scope opens; other explicit choices are returned
-    unchanged."""
+    explicit 'gperf' resolves to reference too, before any evaluator scope opens; other explicit choices are
+    returned unchanged."""
     if requested == "gperf" and generation_batch_size <= 1:
         return "reference", "unbatched"
     if requested != "auto":

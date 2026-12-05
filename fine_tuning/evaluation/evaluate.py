@@ -62,8 +62,9 @@ DECODE_BACKENDS = ("auto", "reference", "gperf")
 def _generate_batch(model, inputs, tokenizer, num_beams: int, max_new_tokens: int, decode_backend: str = "reference"):
     """Batched generation. "reference" is the unmodified path (the comparison oracle); "gperf" and "auto" use the
     G-PERF backend, which itself takes the reference path for any request outside its validated envelope (auto and
-    gperf differ only in how evaluate_checkpoint sets up the process). A model prepared by Accelerate inside a
-    training process is evaluated through lifecycle.evaluation_view: its own forward, restored afterwards."""
+    gperf differ only in how evaluate_checkpoint sets up the process). A model
+    prepared by Accelerate inside a training process is evaluated through lifecycle.evaluation_view: its own
+    forward, restored afterwards."""
     if decode_backend == "reference":
         return _run_generation(model, inputs, tokenizer, num_beams, max_new_tokens)
     from ..gperf.backend import decoder_for

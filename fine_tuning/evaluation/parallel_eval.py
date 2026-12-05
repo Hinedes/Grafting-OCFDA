@@ -3,9 +3,9 @@
 Each worker loads its own fresh model replica from the saved checkpoint, runs
 literal batch=1 beam-search generation on half of the examples, and writes a
 shard of per-example rows. The parent merges shards into the standard
-per-dataset progress files and returns dataset accuracies. There is no
-persistent state and no adapter hot-swapping: checkpoint isolation comes from
-one fresh process per replica per evaluated checkpoint.
+per-dataset progress files and returns dataset accuracies. Checkpoint isolation
+comes from one fresh process per replica per evaluated checkpoint, with no
+persistent state and no adapter hot-swapping.
 """
 
 from __future__ import annotations
