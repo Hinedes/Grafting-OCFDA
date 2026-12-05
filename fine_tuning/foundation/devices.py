@@ -1,9 +1,9 @@
 """FD execution conditions: which local device a training operation runs on, and when CPU execution is admitted.
 
 Discovery is local only: it never reaches another host. A supported accelerator (CUDA, ROCm through torch's ``cuda``
-device type) is used when present. Without one, CPU execution is admitted automatically only for hosts small enough
-that CPU training is an expected cost (``CPU_FALLBACK_MAX_HOST_PARAMETERS``); a larger host on CPU needs an explicit
-``device="cpu"``. Every decision is returned with its source so the caller can disclose and record it.
+device type) is used when present. Without one, CPU execution is admitted automatically only for hosts within
+``CPU_FALLBACK_MAX_HOST_PARAMETERS``; a larger host on CPU needs an explicit ``device="cpu"``. Every decision is
+returned with its source so the caller can disclose and record it.
 """
 
 from __future__ import annotations
