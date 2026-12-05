@@ -41,12 +41,15 @@ def cohort(dataset, manifest):
     hashes = {Path(k).parent.name: v for k, v in manifest["files"].items()}
     items = []
     for task in TASKS:
-        assert sha256_file(dataset / task / "test.json") == hashes[task]
+        if not sha256_file(dataset / task / "test.json") == hashes[task]:
+            raise ValueError(f"dataset file hash does not match the artifact manifest: {task}")
         rows = load_data(task, dataset_dir=str(dataset))
-        assert len(rows) == manifest["record_counts"][task]
+        if not len(rows) == manifest["record_counts"][task]:
+            raise ValueError(f"record count does not match the artifact manifest: {task}")
         items.extend((task, i, generate_prompt(rows[i]["instruction"], rows[i].get("input")), rows[i]["answer"])
                      for i in (round(i * (len(rows) - 1) / 19) for i in range(20)))
-    assert len(items) == SIZE
+    if not len(items) == SIZE:
+        raise ValueError(f"cohort size is {len(items)}, expected {SIZE}")
     return [items[i: i + BATCH] for i in range(0, len(items), BATCH)]
 
 
@@ -130,10 +133,13 @@ def main():
     spec = json.loads((args.prior / "results/eval120/eval.json").read_text())
     plan = spec["plan"]
     endpoint = args.endpoint.resolve()
-    assert str(endpoint) == plan["endpoint"] and sha256_file(endpoint / "model.safetensors") == plan["endpoint_sha256"]
+    if not (str(endpoint) == plan["endpoint"]
+            and sha256_file(endpoint / "model.safetensors") == plan["endpoint_sha256"]):
+        raise ValueError(f"endpoint path or weights hash does not match the frozen eval plan: {endpoint}")
     manifest = json.loads((endpoint / "artifact_manifest.json").read_text())
     chunks = cohort(args.dataset, manifest["heldout_dataset"])
-    assert hashlib.sha256(json.dumps(chunks).encode()).hexdigest() == spec["ordered_prompts_sha256"]
+    if not hashlib.sha256(json.dumps(chunks).encode()).hexdigest() == spec["ordered_prompts_sha256"]:
+        raise ValueError("rebuilt cohort ordered-prompt hash does not match the frozen eval spec")
     frozen = [json.loads(s)["items"] for s in (args.prior / "results/eval120/sdpa.jsonl").read_text().splitlines()]
     torch.manual_seed(plan["seed"])
     model, tokenizer, _ = load_checkpoint(str(endpoint), dtype="bf16", device_map="auto")
@@ -159,7 +165,8 @@ def main():
                                             lambda e: _run_generation(model, e, tokenizer, BEAMS, MAX_NEW))
             finally:
                 h.remove()
-            assert strip(ref) == frozen[i], ("reference vs frozen", i)
+            if not strip(ref) == frozen[i]:
+                raise RuntimeError(("reference vs frozen", i))
             lr = logits_of(model, lambda: _run_generation(model, enc, tokenizer, BEAMS, 5))
             rec = {"prompts": len(chunk), "iterations": len(jr)}
             with process.evaluator_process():
@@ -181,12 +188,14 @@ def main():
                           "logits_bits_every_step": len(dg) == len(dr) == len(jr)
                           and torch.equal(torch.stack(dg), torch.stack(dr))}
                     rec[label] = ok
-                    assert all(ok.values()), (i, label, ok, run)
+                    if not all(ok.values()):
+                        raise RuntimeError((i, label, ok, run))
                 lg = logits_of(model, lambda: dec.generate(enc, tokenizer, BEAMS, 5, _run_generation))
             n = [int((bits(a) != bits(b)).sum()) for a, b in zip(lr[0], lg[0], strict=True)]  # raw bits
             rec["logits"] = {"n_differ": n, "steps": len(lg[0]), "elements_per_step": lr[0][0].numel(),
                              "sequences_equal": bool(torch.equal(lr[1], lg[1]))}
-            assert sum(n) == 0 and len(lg[0]) == 5 and rec["logits"]["sequences_equal"], (i, n)
+            if not (sum(n) == 0 and len(lg[0]) == 5 and rec["logits"]["sequences_equal"]):
+                raise RuntimeError((i, n))
             R["chunks"][i] = rec
             print("chunk", i, "prompts", rec["prompts"], "iterations", rec["iterations"], "exact", flush=True)
         R["total_prompts"] = sum(c["prompts"] for c in R["chunks"].values())
@@ -199,13 +208,16 @@ def main():
             gen = lambda e: dec.generate(e, tokenizer, BEAMS, MAX_NEW, _run_generation)  # noqa: E731
             for i, chunk in enumerate(chunks):  # warm-up (captures both banks)
                 got, _, _ = run_chunk(model, tokenizer, chunk, gen)
-                assert strip(got) == frozen[i]
+                if not strip(got) == frozen[i]:
+                    raise RuntimeError(("timing warm-up vs frozen", i))
             walls = []
             for rep in range(args.repeats):
                 total = 0.0
                 for i, chunk in enumerate(chunks):
                     got, seconds, _ = run_chunk(model, tokenizer, chunk, gen)
-                    assert strip(got) == frozen[i] and dec.last_run["path"] == "gperf" and dec.last_run["accounting_ok"]
+                    if not (strip(got) == frozen[i] and dec.last_run["path"] == "gperf"
+                            and dec.last_run["accounting_ok"]):
+                        raise RuntimeError(("timed run vs frozen", i))
                     R["chunks"].setdefault(i, []).append(seconds)
                     total += seconds
                 walls.append(total)
