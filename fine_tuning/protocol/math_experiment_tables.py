@@ -443,21 +443,6 @@ def llama_module_shapes(config, target_modules: Iterable[str]) -> List[Tuple[int
     return shapes
 
 
-def rank_equivalent_sparse_rate(
-    model_name: str,
-    target_modules: Iterable[str],
-    lora_r: int,
-    override: Optional[float] = None,
-) -> float:
-    if override is not None:
-        return override
-    config = AutoConfig.from_pretrained(model_name, trust_remote_code=TRUST_REMOTE_CODE)
-    shapes = llama_module_shapes(config, target_modules)
-    total_lora_params = sum(lora_r * (out_features + in_features) for out_features, in_features in shapes)
-    total_dense_params = sum(out_features * in_features for out_features, in_features in shapes)
-    return total_lora_params / total_dense_params
-
-
 def lora_param_count(shapes: Iterable[Tuple[int, int]], lora_r: int) -> int:
     return sum(lora_r * (out_features + in_features) for out_features, in_features in shapes)
 
