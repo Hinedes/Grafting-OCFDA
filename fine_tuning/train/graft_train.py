@@ -180,10 +180,10 @@ def train_graft(
     trained ``model`` and ``tokenizer`` for a caller that needs reference
     logits; the CLI strips them from its JSON summary.
 
-    Connections: FD decides the device (``foundation.devices``), GRAFT constructs the Graft and proves its ownership
-    (``establish_graft`` / ``graft_ownership_report``), G-PERF executes the loss (``gperf.training``; the default
-    "auto" head runs the exact chunked head inside its validated envelope and the eager reference elsewhere, and
-    the record says which ran). ``resolution`` is the request's resolved-choice record, stored with the artifact.
+    The device comes from ``foundation.devices``, the Graft is built and its ownership proven by ``establish_graft`` /
+    ``graft_ownership_report``, and the loss runs through ``gperf.training``: the default "auto" head runs the exact
+    chunked head inside its validated envelope and the eager reference elsewhere, and the record says which ran.
+    ``resolution`` is the request's resolved-choice record, stored with the artifact.
     """
 
     if steps <= 0:
