@@ -45,3 +45,12 @@ fine_tuning/trained_models/
 # Local analysis artifacts
 fine_tuning/result/
 fine_tuning/wanda_first_block_visualizations/
+
+# report/record documents: kept locally, not committed (owner 2026-12-05)
+/GPERF_FINAL_REPORT.md
+/H01_OPTIMIZATION_PRESETS.md
+/LIGER_PROMOTION.md
+/OPTIMIZATION_FRONTIER.md
+/OPTIMIZATION_FRONTIER.json
+/investigations/g0/README.md
+/jobs/README.md
