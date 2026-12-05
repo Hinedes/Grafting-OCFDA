@@ -38,10 +38,9 @@ def _gselect_metadata(gselect_arm: str, support_provenance: Mapping[str, Any], d
 
 
 def _gselect_determinism() -> dict:
-    """G-SELECT training policy (Revision 4 D7): deterministic algorithms on, TF32 off, cuBLAS workspace pinned.
+    """G-SELECT training policy: deterministic algorithms on, TF32 off, cuBLAS workspace pinned.
 
-    Set before the model is loaded (no cuBLAS handle exists yet); the B1 path never calls this. Returns the record kept
-    in checkpoint metadata."""
+    Set before the model is loaded, so no cuBLAS handle exists yet; the B1 path never calls this."""
 
     os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
     torch.use_deterministic_algorithms(True)

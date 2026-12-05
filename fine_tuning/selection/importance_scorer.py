@@ -1,9 +1,8 @@
-"""G-SELECT importance scorer: S2 gradient norms over trainable channel groups.
+"""G-SELECT importance scorer: gradient norms over trainable channel groups.
 
-The scorer runs on the frozen host model, without attaching OCFDA. At zero Graft
-correction the gradient with respect to a channel's OCFDA delta group equals the
-gradient with respect to the corresponding host weight slice. Per-layer products
-are accumulated in FP32 (memory Design A).
+The scorer runs on the frozen host model, without attaching OCFDA. At zero Graft correction the gradient with respect
+to a channel's OCFDA delta group equals the gradient with respect to the corresponding host weight slice. Per-layer
+products are accumulated in FP32.
 """
 
 from __future__ import annotations
@@ -74,7 +73,7 @@ def score_batches(
     dtype: torch.dtype = torch.float32,
     retain_channels: Mapping[int, Iterable[int]] | Callable[[torch.Tensor], Mapping[int, Iterable[int]]] | None = None,
 ) -> ScoreResult:
-    """Return ``(num_layers, intermediate_size)`` S2 scores on CPU.
+    """Return ``(num_layers, intermediate_size)`` scores on CPU.
 
     ``dtype`` is the scorer's precision: every per-batch gradient product, the accumulator and the returned scores
     are computed in it (float32 is the production setting; float64 serves reference checks). The model's own

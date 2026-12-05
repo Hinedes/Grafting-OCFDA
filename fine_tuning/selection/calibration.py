@@ -1,4 +1,4 @@
-"""G-SELECT calibration custody (Revision 4, section 6): pool, partition, n-curve draws, item identities and hashes.
+"""G-SELECT calibration custody: pool, partition, n-curve draws, item identities and hashes.
 
 An item is identified by its index in the Math17K JSON list and the SHA-256 of its canonical JSON record. The pool is
 drawn from the training side of ``finetune.train()``'s own validation split (the 120 validation records are excluded
@@ -38,13 +38,13 @@ VAL_SPLIT_SEED = GSELECT_VAL_SPLIT_SEED
 NCURVE_SIZES = (25, 50, 100, 200, 400)
 NCURVE_DRAWS = 5
 NCURVE_SEED_BASE = 20261202  # draw i (in (n, draw) order) uses NCURVE_SEED_BASE + i; declared in the manifest
-FD_PROBE_SIZE = 8  # spec section 5.6 probe batch: the first 8 diagnostic items, read-only
+FD_PROBE_SIZE = 8  # the first 8 diagnostic items, read-only
 
 EXPLICIT = "explicit"  # a resource location named by the caller
 RECORDED = "recorded"  # the path the manifest records, when it exists here
 FOUNDATION_DEFAULT = "foundation_default"  # the FD resource the manifest was recorded from
 IDENTITY_SHA256 = "sha256"
-IDENTITY_COUNTS_ONLY = "counts_only"  # a historical manifest: benchmark identity is its record counts alone
+IDENTITY_COUNTS_ONLY = "counts_only"  # a legacy manifest carries no benchmark hashes: identity is its counts alone
 
 
 def _sha256(data: bytes) -> str:
@@ -159,7 +159,7 @@ def build_manifest(train_data: str = DEFAULT_TRAIN_DATA, dataset_dir: str = DEFA
 
 def check_manifest(manifest: Mapping[str, Any], *, heldout_instructions: set[str] | None = None,
                    records: list | None = None, split: tuple[int, int] | None = None) -> dict[str, Any]:
-    """Section 6 / risk 9 invariants. Raises on any violation; returns the evidence summary.
+    """Calibration manifest invariants. Raises on any violation; returns the evidence summary.
 
     The validation record must be self-consistent; ``split`` = (size, seed), when given, is the split the caller's
     protocol declares, and the record must be that split."""
@@ -254,7 +254,7 @@ def _resolved_locations(manifest: Mapping[str, Any], train_data: str | None,
 
 
 def heldout_identity(manifest: Mapping[str, Any]) -> str:
-    """How a manifest pins the held-out benchmarks: their record content, or (historical manifests) their counts."""
+    """How a manifest pins the held-out benchmarks: their record content, or (legacy manifests) their counts."""
 
     return IDENTITY_SHA256 if manifest["heldout_benchmarks"].get("sha256") else IDENTITY_COUNTS_ONLY
 
@@ -270,7 +270,7 @@ def _audit_heldout(manifest: Mapping[str, Any], source: str, location: str, orig
     """The held-out records ``audit_overlap`` finds at ``location``, once their identity matches the manifest.
 
     A manifest that records benchmark hashes is held to them: content that changed without changing the counts is
-    refused. A historical manifest records counts only and is checked as it was built.
+    refused. A legacy manifest records counts only and is checked as it was built.
     """
 
     recorded = manifest["heldout_benchmarks"]

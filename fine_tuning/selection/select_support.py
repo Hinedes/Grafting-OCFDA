@@ -5,8 +5,8 @@ Scores a calibration pool with the frozen host model, selects 57 aligned
 channels per layer, and writes scores, support, and a hashed manifest.
 
 Calibration custody: ``--calibration-manifest`` + ``--unit`` scores one hashed unit of the G-SELECT calibration
-manifest (every item re-verified); the legacy ``--calibration-data`` path records the file's SHA-256. ``--selection
-bottom`` produces the optional low-importance arm. ``--retain-support`` (repeatable) and the unit's own selected
+manifest (every item re-verified); the ``--calibration-data`` path records the file's SHA-256. ``--selection
+bottom`` produces the low-importance control arm. ``--retain-support`` (repeatable) and the unit's own selected
 support are saved as signed mean gradients (``retained.pt``) for the cross-half diagnostic.
 """
 

@@ -1,15 +1,15 @@
 """G-SELECT checkpoints: provenance and scientific qualification, kept apart from reading.
 
-Three responsibilities (owner D2, 2026-12-04):
+Three responsibilities:
   reading        ``fine_tuning.train.checkpoints.load_checkpoint``. Unchanged here; its existing G-SELECT admission
-                 (``_validate_gselect_metadata``) is not widened, so no historical checkpoint is newly refused.
+                 (``_validate_gselect_metadata``) is not widened, so no existing checkpoint is newly refused.
   provenance     ``provenance_report``: which provenance a checkpoint's metadata actually carries. A field that is not
                  there is reported as missing; it is never filled in or assumed.
   qualification  ``qualify``: whether that evidence satisfies one declared scientific contract. Missing evidence or a
                  criterion the contract does not declare gives ``insufficient_evidence``, never ``qualified``.
 New checkpoints: ``train()`` refuses to write G-SELECT metadata that lacks a field of ``required_fields`` (missing_required).
 
-Evidence (owner O2a): every field qualification reads is a claim the training process wrote. ``qualify(..., files=...)``
+Evidence: every field qualification reads is a claim the training process wrote. ``qualify(..., files=...)``
 names the files that can settle those claims independently (``FILES``; see ``EVIDENCE`` for which check covers which
 field), and every report then carries ``evidence``: ``verified`` when a file check ran and agreed, ``declared`` when the
 field is metadata only or a file check disagreed (a disagreement is also a mismatch), ``missing`` when the field is
@@ -35,9 +35,9 @@ from .constants import GSELECT_PROTOCOL, GSELECT_VAL_SET_SIZE, GSELECT_VAL_SPLIT
 
 METADATA_NAME = "supertuning_config.json"  # fine_tuning.train.checkpoints.METADATA_NAME
 
-# The contract the frozen G-SELECT admission encodes today. k=57 is that historical protocol's value (it is B1's k); another
+# The contract the frozen G-SELECT admission encodes. k=57 is the frozen protocol's value (it is B1's k); another
 # contract declares its own. Admissible calibration units are not declared by this contract: an experiment declares
-# them (owner D1), so a contract without them cannot qualify a scored checkpoint.
+# them, so a contract without them cannot qualify a scored checkpoint.
 GSELECT_CONTRACT: dict[str, Any] = {"protocol": GSELECT_PROTOCOL, "validation_split": (GSELECT_VAL_SET_SIZE, GSELECT_VAL_SPLIT_SEED),
                                 "ocfda_k": B1_OCFDA_K, "admissible_units": None}
 

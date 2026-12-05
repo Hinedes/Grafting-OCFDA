@@ -1,10 +1,9 @@
 """G-SELECT objective: prompt encoding and L-intended label masking.
 
-The prompt format and tokenization copy the historical ``finetune.py`` path so
-the scorer sees the same sequences as training. The only objective change is
-the first-real-label mask: for every row, including an unpadded row, the first
-real label is set to ``-100``. This removes the left-pad -> BOS target and makes
-the Trainer's unshifted token count equal the shifted count.
+The prompt format and tokenization match the ``finetune.py`` path, so the scorer sees the same sequences as training.
+The only objective change is the first-real-label mask: for every row, including an unpadded row, the first real label
+is set to ``-100``. This removes the left-pad -> BOS target and makes the Trainer's unshifted token count equal the
+shifted count.
 """
 
 from __future__ import annotations
@@ -15,7 +14,7 @@ IGNORE_INDEX = -100
 
 
 def generate_prompt(data_point: dict[str, Any]) -> str:
-    """Exact copy of ``fine_tuning.finetune.generate_prompt``."""
+    """Exact copy of ``fine_tuning.train.finetune.generate_prompt``."""
 
     if data_point["input"]:
         return f"""Below is an instruction that describes a task, paired with an input that provides further context. Write a response that appropriately completes the request. 
@@ -99,7 +98,7 @@ def encode_calibration_examples(
     *,
     max_length: int = 256,
 ) -> list[dict[str, Any]]:
-    """Tokenize examples exactly as the historical full-sequence path.
+    """Tokenize examples exactly as the full-sequence training path.
 
     ``train_on_inputs`` is True for G-SELECT: labels include the prompt and the
     response. The first real label is masked later, after padding, by

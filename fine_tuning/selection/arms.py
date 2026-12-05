@@ -1,9 +1,9 @@
 """G-SELECT arm identity: which experimental arm a support belongs to, and the provenance that proves it.
 
-Arms: ``importance`` (top-k S2 support of one calibration subset), ``low`` (bottom-k of the same scores, optional arm C)
-and ``random`` (OCFDA's own aligned draw for a declared seed). A support's channel set alone does not identify its
-arm, so training takes the arm and the support's manifest explicitly; ``support_provenance`` checks that the manifest
-binds this exact support (by hash) to that arm and returns the record kept in checkpoint metadata.
+Arms: ``importance`` (top-k support of one calibration subset), ``low`` (bottom-k of the same scores, optional) and
+``random`` (OCFDA's own aligned draw for a declared seed). A support's channel set alone does not identify its arm, so
+training takes the arm and the support's manifest explicitly; ``support_provenance`` checks that the manifest binds this
+exact support (by hash) to that arm and returns the record kept in checkpoint metadata.
 """
 
 from __future__ import annotations
@@ -122,9 +122,9 @@ def verify_calibration_custody(record: Mapping[str, Any], calibration_manifest: 
     """Bind a scored record to the calibration manifest its scores came from.
 
     Any unit the manifest custodies is structurally valid here: the pool, a subset, the diagnostic set, an n-curve draw.
-    Which units an experiment may use is the experiment's declaration (PROTOCOL), not SELECT's. The reserve is never
-    materialized, so no support can come from it. Adds the unit's custody and the split the pool excludes. ``split``
-    = (size, seed), when given, is the split the caller's protocol declares and the manifest must record."""
+    Which units an experiment may use is the experiment's declaration, not SELECT's. The reserve is never
+    materialized, so no support can come from it. Adds the unit's custody and the split the pool excludes. ``split`` = (size, seed), when given, is the split the caller's protocol declares and the manifest must
+    record."""
 
     from .calibration import manifest_sha256, manifest_split, read_manifest
 

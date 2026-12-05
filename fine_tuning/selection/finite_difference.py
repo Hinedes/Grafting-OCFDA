@@ -1,20 +1,19 @@
-"""G-SELECT finite-difference reference (Revision 4, section 5) with a genuine FP64 objective.
+"""G-SELECT finite-difference reference with a genuine FP64 objective.
 
-The 2026-11-24 real-scale check showed that a float32 forward puts a ~1e-5 noise floor under the directional derivative,
-so the section 5.4 tolerances cannot be met with an FP32 replica. This module keeps the section 5.3 probe design and
-the section 5.4 tolerances unchanged and evaluates the objective in float64:
+A float32 forward puts a ~1e-5 noise floor under the directional derivative, which the FP32 tolerance set cannot meet,
+so the objective is evaluated in float64 while the probe design and tolerances stay as declared:
 
 * the model is loaded in float64; LlamaRMSNorm (which upcasts to float32 for any input dtype) runs in the input dtype
   inside ``native_precision_rmsnorm``; the RoPE tables are computed by transformers in float32 then cast, a fixed
   constant of the function rather than perturbation-dependent rounding;
 * the cross-entropy is summed in float64 over the shifted L-intended labels, chunked over rows, and divided by the
   same unshifted count the scorer passes as ``num_items_in_batch``;
-* the perturbation is the section 5.1 output-hook intervention, exactly ``Delta theta_{l,j} = eps * u`` (no OCFDA
-  wrapper, no host weight modified), so the reference is independent of the OCFDA implementation.
+* the perturbation is the output-hook intervention, exactly ``Delta theta_{l,j} = eps * u`` (no OCFDA wrapper, no host
+  weight modified), so the reference is independent of the OCFDA implementation.
 
 The analytic side is the FP32 replica scorer's signed group gradient (``score_batches(..., retain_channels=...)``) on
 the same probe batch. Phases: ``fp32`` (scores + retained probe gradients), ``fp64`` (finite differences, tolerances),
-``bf16`` (production noise, section 5.5: reported, plus the sign-agreement and determinism checks).
+``bf16`` (production noise: reported, plus the sign-agreement and determinism checks).
 """
 
 from __future__ import annotations
@@ -36,11 +35,11 @@ from ..graft.support_format import PROJECTIONS
 PROBE_RANKS = (1, 2048, 4096, 8192)  # 1-based ranks within each layer (descending score, lowest-index tie-break)
 DIRECTIONS = 2
 DIRECTION_SEED = 20261203
-FP64_EPS = (1e-2, 5e-3, 2.5e-3)  # the section 5.3 FP32-path grid, now evaluated with the FP64 objective
+FP64_EPS = (1e-2, 5e-3, 2.5e-3)  # the FP32-path eps grid, evaluated with the FP64 objective
 BF16_EPS = (2e-1, 1e-1)
 TOLERANCES = {"median_rel_err": 1e-2, "max_rel_err": 5e-2, "convergence": 5e-2, "sign_agreement": 0.95,
-              "finite": 1.0}  # section 5.4, unchanged
-BF16_SIGN_AGREEMENT = 0.90  # section 5.5
+              "finite": 1.0}  # tolerances of the FP32 path
+BF16_SIGN_AGREEMENT = 0.90  # sign-agreement floor of the bf16 production-noise phase
 GIB = 2**30
 
 
@@ -96,7 +95,7 @@ def native_precision_rmsnorm():
 
 @contextlib.contextmanager
 def group_perturbation(model: Any, probe: Mapping[str, Any], eps: float):
-    """Section 5.1: gate[..., j] += eps x.u_gate; up[..., j] += eps x.u_up; down += eps u_down y[..., j]."""
+    """gate[..., j] += eps x.u_gate; up[..., j] += eps x.u_up; down += eps u_down y[..., j]."""
 
     mlp = model.model.layers[probe["layer"]].mlp
     j = probe["channel"]
@@ -177,7 +176,7 @@ def finite_differences(model: Any, batches: Any, probes: list, eps_grid: Iterabl
 
 
 def evaluate(ug: list[float], fd: list[Mapping[float, float]], eps_grid: tuple[float, ...]) -> dict[str, Any]:
-    """Section 5.4: best eps minimizes |D(eps) - D(eps/2)| over the halving pairs; relative error at the best eps."""
+    """Best eps minimizes |D(eps) - D(eps/2)| over the halving pairs; relative error is taken at that eps."""
 
     pairs = list(zip(eps_grid, eps_grid[1:]))
     rows = []

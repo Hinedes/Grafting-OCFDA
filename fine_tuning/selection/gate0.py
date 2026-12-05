@@ -1,8 +1,8 @@
-"""G-SELECT Gate 0 apparatus: the measurement plan, its execution, and the Gate 0 metrics and verdict (Revision 4).
+"""G-SELECT Gate 0 apparatus: the measurement plan, its execution, and the Gate 0 metrics and verdict.
 
-Gate 0 is not a test of the hypothesis (section 13): it fails only for implementation failure or an unusable
-measurement (non-finite values, non-determinism, shape/index errors, degenerate scores, the section 5 finite-difference
-reference). Ranking churn, n-curve and cross-half transfer are reported, not gated.
+Gate 0 is not a test of the hypothesis: it fails only for implementation failure or an unusable measurement (non-finite
+values, non-determinism, shape/index errors, degenerate scores, the finite-difference reference). Ranking churn,
+n-curve and cross-half transfer are reported, not gated.
 
 Without ``--execute`` this prints the plan (every command, in order). With it, steps run sequentially; a step whose
 output manifest exists is not rerun, and every output is hashed into ``gate0_run.json``. ``--metrics`` computes the
@@ -25,8 +25,8 @@ import torch
 from .calibration import NCURVE_DRAWS, NCURVE_SIZES, SUBSETS
 from ..graft.support_format import read_support
 
-RANDOM_SEEDS = tuple(range(7001, 7001 + SUBSETS))  # section 7.2: R_B = 6 random supports, seeds 7001..7006
-ETA = 5e-4  # D10: frozen B1 learning rate as the cross-half reference step
+RANDOM_SEEDS = tuple(range(7001, 7001 + SUBSETS))  # six random supports, seeds 7001..7006
+ETA = 5e-4  # frozen B1 learning rate, the cross-half reference step
 MODEL_ID = "meta-llama/Llama-3.2-1B"
 MODEL_REVISION = "5d853ed7d16ac794afa8f5c9c7f59f4e9c950954"
 
@@ -94,7 +94,7 @@ def _rows(entry: Mapping[str, Any], channels: list[int]) -> dict[str, torch.Tens
 
 def crosshalf(retained_d: Mapping[int, Any], retained_k: Mapping[int, Any], support: Mapping[str, Any],
               eta: float = ETA) -> dict[str, float]:
-    """Section 8: cos and first-order Delta L_D = -eta (g_D,S . g_k,S) over the support's channel groups."""
+    """cos and first-order Delta L_D = -eta (g_D,S . g_k,S) over the support's channel groups."""
 
     dot = nd = nk = 0.0
     for layer, projections in support["supports"].items():
