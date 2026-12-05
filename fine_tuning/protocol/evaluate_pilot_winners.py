@@ -1,8 +1,7 @@
 """Evaluate the two pilot winner checkpoints with the fresh two-process B=1 evaluator.
 
-Reads the per-geometry selection produced by the pilot phase (validation NLL only),
-resolves each winner's saved checkpoint, verifies seed/parameter invariants, and runs
-the validated two-process batch=1 evaluator over all heldout benchmarks.
+Reads the pilot phase's per-geometry selection (validation NLL only), resolves each winner's saved
+checkpoint, verifies seed/parameter invariants, and runs the evaluator over all heldout benchmarks.
 """
 
 from __future__ import annotations

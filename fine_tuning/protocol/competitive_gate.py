@@ -1,14 +1,11 @@
 """Competitive-gate harness: aligned OCFDA (read-only) vs LoRA vs Super-Tuning.
 
-Builds the gun, does not pull the trigger: `plan` dry-runs the full matrix
-without training; `run` executes one spec per subprocess with resume, atomic
-records, and per-run DONE markers; `status` prints completion; `summarize`
-writes the final comparison (means AND individuals, exploratory excluded);
-`export` archives the gate directory.
+`plan` dry-runs the full matrix without training; `run` executes one spec per subprocess with resume, atomic
+records, and per-run DONE markers; `status` prints completion; `summarize` writes the final comparison (means AND
+individuals, exploratory excluded); `export` archives the gate directory.
 
-Frozen B1 settings (model, data, generation, budget) are reused from
-fine_tuning.run_b1 — never redeclared here — so the evaluator invocation
-matches the validated B1 evaluator by construction.
+Frozen B1 settings (model, data, generation, budget) are reused from fine_tuning.protocol.run_b1, never redeclared
+here, so the evaluator invocation matches the validated B1 evaluator by construction.
 """
 
 from __future__ import annotations
@@ -46,9 +43,8 @@ BENCHMARKS = list(B1_BENCHMARKS)
 assert BENCHMARKS == list(MATH_BENCHMARKS), "gate benchmark set drifted from B1"
 
 # Flags that must equal the validated B1 invocation for the comparison to be fair.
-# Optimizer recipe is deliberately NOT in this set: baselines use their native
-# recipe (Adam/wd=0, per the Super-Tuning paper) while OCFDA uses B1's AdamW/wd=0.
-# Weight decay travels with the optimizer recipe and is checked per-method.
+# The optimizer recipe is deliberately not in this set: baselines use their native recipe while OCFDA uses B1's
+# AdamW/wd=0; weight decay travels with the optimizer recipe and is checked per-method.
 FROZEN_ARGV = {
     "--models": MODEL_ID,
     "--model_revision": MODEL_REVISION,
@@ -359,8 +355,8 @@ def sample_device_memory() -> tuple[int | None, str]:
 class MemorySampler(threading.Thread):
     """Poll device memory from the parent while the training child is alive.
 
-    External observation only: no CUDA context, no model code, no training
-    changes. `read_fn` returns (bytes_or_None, backend) and exists for tests.
+    External observation only: no CUDA context, no model code, no training changes. `read_fn` returns
+    (bytes_or_None, backend).
     """
 
     def __init__(self, interval_sec: float = 1.0, read_fn=None) -> None:
@@ -575,8 +571,8 @@ def enrich_record(
 def execute_child(command: list[str], run_dir: str, sampler: MemorySampler) -> tuple[int, float, float | None]:
     """Run one spec with timestamped stdout tee + memory sampling.
 
-    Observational only: the child is the unmodified pipeline invocation; the
-    parent only timestamps output lines and polls device memory externally.
+    Observational only: the child is the unmodified pipeline invocation; the parent only timestamps output lines
+    and polls device memory externally.
     """
     os.makedirs(run_dir, exist_ok=True)
     console_path = os.path.join(run_dir, "console.log")
@@ -899,7 +895,7 @@ def cmd_summarize(args: argparse.Namespace) -> int:
         baseline_means,
         optimizer_state_footprint_bytes(ocfda_trainable),
         baseline_footprints,
-        None,  # OCFDA peaks predate instrumentation; retraining OCFDA is forbidden
+        None,  # no recorded OCFDA peaks, and retraining OCFDA is forbidden
         baseline_peaks,
         tolerance_pp=float(manifest["gate_rule"]["tolerance_pp"]),
         rescue_fraction=float(manifest["gate_rule"]["rescue_fraction"]),
@@ -946,8 +942,8 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
-    # Mirror run_b1: absolute gate paths. The pipeline re-joins save_pretrained
-    # outputs onto output_dir, which doubles relative paths (B1 always abspaths).
+    # Absolute gate paths: the pipeline re-joins save_pretrained outputs onto output_dir, which doubles
+    # relative paths (B1 always uses abspaths).
     args.gate_output_dir = os.path.abspath(args.gate_output_dir)
     if args.b1_output_dir:
         args.b1_output_dir = os.path.abspath(args.b1_output_dir)

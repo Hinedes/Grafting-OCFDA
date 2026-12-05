@@ -1,7 +1,7 @@
 """Time-boxed exploratory first look: one OCFDA full training + full parallel evaluation.
 
-Reuses the frozen B1 artifact preparation and phase runner; no new training logic.
-Intended for platform probes (for example a single CUDA GPU) before the six-run pilot.
+Reuses the frozen B1 artifact preparation and phase runner; intended for platform probes (for example a single
+CUDA GPU) before the six-run pilot.
 """
 
 from __future__ import annotations
