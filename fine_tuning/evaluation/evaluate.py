@@ -13,6 +13,7 @@ import torch
 from tqdm import tqdm
 from transformers import GenerationConfig
 
+from .prompts import generate_prompt
 from ..foundation.resources import DATASET_DIR
 
 
@@ -187,27 +188,6 @@ def _append_eval_progress(progress_path: Optional[str], row: dict) -> None:
     with open(progress_path, "a", encoding="utf-8") as progress_file:
         progress_file.write(json.dumps(row, sort_keys=True) + "\n")
         progress_file.flush()
-
-
-def generate_prompt(instruction: str, input_text: Optional[str] = None) -> str:
-    if input_text:
-        return f"""Below is an instruction that describes a task, paired with an input that provides further context. Write a response that appropriately completes the request.
-
-                ### Instruction:
-                {instruction}
-
-                ### Input:
-                {input_text}
-
-                ### Response:
-                """
-    return f"""Below is an instruction that describes a task. Write a response that appropriately completes the request.
-
-                ### Instruction:
-                {instruction}
-
-                ### Response:
-                """
 
 
 def load_data(dataset: str, dataset_dir: Optional[str] = None) -> list[dict]:

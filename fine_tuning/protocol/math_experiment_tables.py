@@ -19,6 +19,7 @@ import pandas as pd
 import torch
 from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
 from ..foundation.hosts import TRUST_REMOTE_CODE
+from ..evaluation.prompts import generate_prompt
 
 from ..foundation.resources import DATASET_DIR, REPO_DIR, TRAIN_SET_DIR  # noqa: E402
 
@@ -120,27 +121,6 @@ def load_json(path: str) -> List[dict]:
 
 def resolve_dataset_path(dataset_name: str, dataset_dir: Optional[str] = None) -> str:
     return os.path.join(dataset_dir or DATASET_DIR, dataset_name, "test.json")
-
-
-def generate_prompt(instruction: str, input_text: Optional[str] = None) -> str:
-    if input_text:
-        return f"""Below is an instruction that describes a task, paired with an input that provides further context. Write a response that appropriately completes the request.
-
-                ### Instruction:
-                {instruction}
-
-                ### Input:
-                {input_text}
-
-                ### Response:
-                """
-    return f"""Below is an instruction that describes a task. Write a response that appropriately completes the request.
-
-                ### Instruction:
-                {instruction}
-
-                ### Response:
-                """
 
 
 def get_gold_output(record: dict) -> str:
