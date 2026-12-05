@@ -89,7 +89,6 @@ def train(
         wandb_watch: str = "",  # options: false | gradients | all
         wandb_log_model: str = "",  # options: false | true
         resume_from_checkpoint: str = None,  # either training checkpoint or final adapter
-        # torch_compile
         compile=False,
         attn_implementation="sdpa",
 
@@ -159,11 +158,9 @@ def train(
         device_map = {"": int(os.environ.get("LOCAL_RANK", 0))}
         gradient_accumulation_steps = gradient_accumulation_steps // world_size
 
-    # Check if parameter passed or if set within environ
     use_wandb = len(wandb_project) > 0 or (
             "WANDB_PROJECT" in os.environ and len(os.environ["WANDB_PROJECT"]) > 0
     )
-    # Only overwrite environ if wandb param passed
     if len(wandb_project) > 0:
         os.environ["WANDB_PROJECT"] = wandb_project
     if len(wandb_watch) > 0:
@@ -218,7 +215,7 @@ def train(
                                                   -100
                                               ] * user_prompt_len + tokenized_full_prompt["labels"][
                                                                     user_prompt_len:
-                                                                    ]  # could be sped up, probably
+                                                                    ]
         return tokenized_full_prompt
 
     if use_gradient_checkpointing:
@@ -268,7 +265,7 @@ def train(
     else:
         raise ValueError("wrong optimizer name.")
 
-    if data_path.endswith(".json"):  # todo: support jsonl
+    if data_path.endswith(".json"):  # TODO: only .json files load from disk; JSONL is unsupported
         data = load_dataset("json", data_files=data_path)
     else:
         data = load_dataset(data_path)
@@ -389,7 +386,6 @@ def train(
 
 
 def generate_prompt(data_point):
-    # sorry about the formatting disaster gotta move fast
     if data_point["input"]:
         return f"""Below is an instruction that describes a task, paired with an input that provides further context. Write a response that appropriately completes the request. 
 

@@ -1,4 +1,4 @@
-# rosa_adapter.py  (put it anywhere on your PYTHONPATH)
+# RoSA adapter: replaces target linear layers with the vendored RoSA layers in ./rosa.
 
 from types import MethodType
 from typing import Dict, List, Optional
