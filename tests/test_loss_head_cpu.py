@@ -244,7 +244,7 @@ def test_train_rejects_conflicting_or_unknown_heads(kw):
     (["--use-liger-loss"], dict(loss_head="liger", use_liger_loss=True)),  # finetune warns about the legacy flag
     (["--use-liger-loss", "--loss-head", "liger"], dict(loss_head="liger", use_liger_loss=True)),
 ])
-def test_h01_cli_loss_head(argv, expected, monkeypatch):
+def test_gselect_cli_loss_head(argv, expected, monkeypatch):
     from fine_tuning.selection import train_arm
 
     seen = {}
@@ -259,7 +259,7 @@ def test_h01_cli_loss_head(argv, expected, monkeypatch):
     assert {k: seen[k] for k in expected} == expected
 
 
-def test_h01_cli_rejects_conflict(monkeypatch, capsys):
+def test_gselect_cli_rejects_conflict(monkeypatch, capsys):
     from fine_tuning.selection import train_arm
 
     monkeypatch.setattr(sys, "argv", ["train_arm", "--model", "m", "--train-data", "d", "--artifact-manifest", "a",

@@ -127,7 +127,7 @@ def make_batch(input_ids):
     }
 
 
-class H01ScorerTests(unittest.TestCase):
+class ImportanceScorerTests(unittest.TestCase):
     def setUp(self):
         torch.manual_seed(7)
         self.model = TinyCausal()

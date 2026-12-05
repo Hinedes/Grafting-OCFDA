@@ -13,7 +13,7 @@ from fine_tuning.train import checkpoints
 
 class ArmVocabulary(unittest.TestCase):
     def test_checkpoint_admission_uses_the_selection_arms(self):
-        self.assertIs(arm_checkpoint_admission.H01_ARMS, arms.ARMS)
+        self.assertIs(arm_checkpoint_admission.GSELECT_ARMS, arms.ARMS)
 
 
 class ValidationSplit(unittest.TestCase):
@@ -32,7 +32,7 @@ class ValidationSplit(unittest.TestCase):
         self.assertEqual((seen["val_set_size"], seen["val_split_seed"]),
                          (calibration.VAL_SET_SIZE, calibration.VAL_SPLIT_SEED))
         self.assertEqual((calibration.VAL_SET_SIZE, calibration.VAL_SPLIT_SEED),
-                         (constants.H01_VAL_SET_SIZE, constants.H01_VAL_SPLIT_SEED))
+                         (constants.GSELECT_VAL_SET_SIZE, constants.GSELECT_VAL_SPLIT_SEED))
 
 
 class CheckpointProvenance(unittest.TestCase):
@@ -47,7 +47,7 @@ class CheckpointProvenance(unittest.TestCase):
         from fine_tuning.selection import qualification
         from fine_tuning.train import finetune
 
-        self.assertIs(finetune.h01_missing_required, qualification.missing_required)
+        self.assertIs(finetune.gselect_missing_required, qualification.missing_required)
 
 
 if __name__ == "__main__":

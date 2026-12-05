@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import argparse
 
-from fine_tuning.selection.constants import H01_VAL_SET_SIZE, H01_VAL_SPLIT_SEED
+from fine_tuning.selection.constants import GSELECT_VAL_SET_SIZE, GSELECT_VAL_SPLIT_SEED
 from fine_tuning.train.finetune import train
 from fine_tuning.selection.arms import ARMS, load_support_with_provenance, method_name
 
@@ -37,8 +37,8 @@ def main() -> None:
     parser.add_argument("--micro-batch-size", type=int, default=16)
     parser.add_argument("--epochs", type=int, default=3)
     parser.add_argument("--cutoff-len", type=int, default=256)
-    parser.add_argument("--val-set-size", type=int, default=H01_VAL_SET_SIZE)
-    parser.add_argument("--val-split-seed", type=int, default=H01_VAL_SPLIT_SEED)
+    parser.add_argument("--val-set-size", type=int, default=GSELECT_VAL_SET_SIZE)
+    parser.add_argument("--val-split-seed", type=int, default=GSELECT_VAL_SPLIT_SEED)
     parser.add_argument("--warmup-steps", type=int, default=100)
     parser.add_argument("--max-steps", type=int, default=-1)
     parser.add_argument("--save-model", action="store_true")

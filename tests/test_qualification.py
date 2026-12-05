@@ -43,7 +43,7 @@ def new_checkpoint(arm="importance", unit="subset_0", split=SPLIT, custody_split
                   "scores_verified": True, "custody_verified": True,
                   "calibration": {"manifest_sha256": "m" * 64, "unit": unit, "unit_sha256": "u" * 64,
                                   "source_sha256": "s" * 64, "validation": custody_split}}
-    return dict(base(arm), **finetune._h01_metadata(arm, record, DETERMINISM, split, declared))
+    return dict(base(arm), **finetune._gselect_metadata(arm, record, DETERMINISM, split, declared))
 
 
 def historical():
@@ -55,7 +55,7 @@ def historical():
 class Separation(unittest.TestCase):
     def test_historical_metadata_stays_readable_and_is_not_qualified_by_assumption(self):
         old = historical()
-        checkpoints._validate_h01_metadata(old)  # reading: unchanged, still admitted
+        checkpoints._validate_gselect_metadata(old)  # reading: unchanged, still admitted
         verdict = A.qualify(old)
         self.assertEqual(verdict["verdict"], "insufficient_evidence")
         self.assertEqual(verdict["mismatched"], [])
@@ -86,31 +86,31 @@ class Separation(unittest.TestCase):
 
 
 class Qualification(unittest.TestCase):
-    def test_random_arm_qualifies_under_the_h01_contract(self):
+    def test_random_arm_qualifies_under_the_gselect_contract(self):
         self.assertEqual(A.qualify(new_checkpoint("random"))["verdict"], "qualified")
 
     def test_scored_arms_need_the_contract_to_declare_admissible_units(self):
         meta = new_checkpoint(unit="pool")
         verdict = A.qualify(meta)
         self.assertEqual((verdict["verdict"], verdict["not_declared"]), ("insufficient_evidence", ["admissible_units"]))
-        self.assertEqual(A.qualify(meta, dict(A.H01_CONTRACT, admissible_units=["pool"]))["verdict"], "qualified")
-        self.assertEqual(A.qualify(meta, dict(A.H01_CONTRACT, admissible_units=["subset_0"]))["verdict"],
+        self.assertEqual(A.qualify(meta, dict(A.GSELECT_CONTRACT, admissible_units=["pool"]))["verdict"], "qualified")
+        self.assertEqual(A.qualify(meta, dict(A.GSELECT_CONTRACT, admissible_units=["subset_0"]))["verdict"],
                          "not_qualified")
         sub = new_checkpoint(unit="subset_3")
-        self.assertEqual(A.qualify(sub, dict(A.H01_CONTRACT, admissible_units=["subset_3"]))["verdict"], "qualified")
+        self.assertEqual(A.qualify(sub, dict(A.GSELECT_CONTRACT, admissible_units=["subset_3"]))["verdict"], "qualified")
 
     def test_the_split_is_judged_against_the_declared_contract_and_against_custody(self):
         other = split_identity(range(200), 200, 7)
         meta = new_checkpoint("random", split=other)
         self.assertEqual(A.qualify(meta)["verdict"], "not_qualified")  # H01 declares 120/42
-        self.assertEqual(A.qualify(meta, dict(A.H01_CONTRACT, validation_split=(200, 7)))["verdict"], "qualified")
+        self.assertEqual(A.qualify(meta, dict(A.GSELECT_CONTRACT, validation_split=(200, 7)))["verdict"], "qualified")
         broken = new_checkpoint(split=SPLIT, custody_split=other)
-        units = dict(A.H01_CONTRACT, admissible_units=["subset_0"])
+        units = dict(A.GSELECT_CONTRACT, admissible_units=["subset_0"])
         fields = [m["field"] for m in A.qualify(broken, units)["mismatched"]]
         self.assertEqual(fields, ["validation_split"])
 
     def test_execution_settings_and_k_are_contract_criteria(self):
-        units = dict(A.H01_CONTRACT, admissible_units=["subset_0"])
+        units = dict(A.GSELECT_CONTRACT, admissible_units=["subset_0"])
         for field, value in (("bf16", False), ("geometry", "spread"), ("ocfda_k", 16)):
             with self.subTest(field=field):
                 self.assertEqual(A.qualify(dict(new_checkpoint(), **{field: value}), units)["verdict"],
@@ -142,7 +142,7 @@ def random_metadata(root):
     manifest = json.loads((root / "manifest.json").read_text())
     record = arms.support_provenance("random", payload, manifest)
     metadata = dict(base("random"), ocfda_k=K, support_sha256=record["support_sha256"],
-                    **finetune._h01_metadata("random", record, DETERMINISM, SPLIT, None))
+                    **finetune._gselect_metadata("random", record, DETERMINISM, SPLIT, None))
     return metadata, {"support_json": str(root / "support.json"), "support_manifest": str(root / "manifest.json")}
 
 
@@ -184,7 +184,7 @@ def scored_metadata(root, unit="subset_0"):
     _, record = arms.load_support_with_provenance("importance", out / "support.json", out / "manifest.json",
                                                       calibration, split=(cal.VAL_SET_SIZE, cal.VAL_SPLIT_SEED))
     metadata = dict(base("importance"), ocfda_k=K, support_sha256=record["support_sha256"],
-                    **finetune._h01_metadata("importance", record, DETERMINISM, record["calibration"]["validation"],
+                    **finetune._gselect_metadata("importance", record, DETERMINISM, record["calibration"]["validation"],
                                              None))
     return metadata, record, {"support_json": str(out / "support.json"),
                               "support_manifest": str(out / "manifest.json"), "scores": str(out / "scores.pt"),
@@ -236,7 +236,7 @@ class EvidenceFromFiles(unittest.TestCase):
     def test_a_field_the_files_do_not_carry_stays_missing(self):
         metadata, files = random_metadata(self.root)
         del metadata["support_provenance"]["seed"]
-        verdict = A.qualify(metadata, dict(A.H01_CONTRACT, require_verified=("support_provenance.seed",)), files=files)
+        verdict = A.qualify(metadata, dict(A.GSELECT_CONTRACT, require_verified=("support_provenance.seed",)), files=files)
         self.assertEqual(verdict["evidence"]["support_provenance.seed"], "missing")
         self.assertIn("support_provenance.seed", verdict["missing"])
         self.assertEqual(verdict["unverified"], ["support_provenance.seed"])
@@ -245,7 +245,7 @@ class EvidenceFromFiles(unittest.TestCase):
     def test_a_file_that_disagrees_is_a_mismatch_and_not_a_verification(self):
         metadata, files = random_metadata(self.root)
         metadata["support_sha256"] = "a" * 64  # the claim, while the support file hashes to something else
-        verdict = A.qualify(metadata, dict(A.H01_CONTRACT, require_verified=("support_sha256",)), files=files)
+        verdict = A.qualify(metadata, dict(A.GSELECT_CONTRACT, require_verified=("support_sha256",)), files=files)
         self.assertEqual(verdict["evidence"]["support_sha256"], "declared")
         self.assertEqual(verdict["unverified"], ["support_sha256"])
         self.assertIn("support_sha256", [m["field"] for m in verdict["mismatched"]])
@@ -255,7 +255,7 @@ class EvidenceFromFiles(unittest.TestCase):
 
     def test_require_verified_with_declared_only_evidence_is_insufficient_evidence(self):
         metadata, files = random_metadata(self.root)
-        contract = dict(A.H01_CONTRACT, require_verified=("support_provenance.support_manifest_sha256",))
+        contract = dict(A.GSELECT_CONTRACT, require_verified=("support_provenance.support_manifest_sha256",))
         declared = A.qualify(metadata, contract)
         self.assertEqual(declared["verdict"], "insufficient_evidence")
         self.assertNotEqual(declared["verdict"], "qualified")
@@ -266,7 +266,7 @@ class EvidenceFromFiles(unittest.TestCase):
 
     def test_the_calibration_manifest_settles_the_scored_record(self):
         metadata, record, files = scored_metadata(self.root)
-        contract = dict(A.H01_CONTRACT, admissible_units=["subset_0"])
+        contract = dict(A.GSELECT_CONTRACT, admissible_units=["subset_0"])
         verdict = A.qualify(metadata, contract, files=files)
         self.assertEqual(verdict["mismatched"], [])
         self.assertEqual(verdict["verdict"], "qualified")
@@ -305,7 +305,7 @@ class EvidenceFromFiles(unittest.TestCase):
 
         metadata, files = random_metadata(self.root)
         scored, _record, scored_files = scored_metadata(self.root / "scored_run")
-        contract = dict(A.H01_CONTRACT, admissible_units=["subset_0"])
+        contract = dict(A.GSELECT_CONTRACT, admissible_units=["subset_0"])
         with mock.patch.object(transformers.AutoTokenizer, "from_pretrained",
                                side_effect=AssertionError("no tokenizer")), \
                 mock.patch.object(transformers.AutoModelForCausalLM, "from_pretrained",

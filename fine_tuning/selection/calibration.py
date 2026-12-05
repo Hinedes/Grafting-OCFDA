@@ -23,7 +23,7 @@ import random
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from .constants import H01_VAL_SET_SIZE, H01_VAL_SPLIT_SEED
+from .constants import GSELECT_VAL_SET_SIZE, GSELECT_VAL_SPLIT_SEED
 from ..protocol.data_integrity import DEFAULT_DATASET_DIR, DEFAULT_TRAIN_DATA, audit_overlap, normalize_instruction
 
 CALIBRATION_FORMAT = "h01-calibration-v1"
@@ -33,8 +33,8 @@ SUBSETS = 6
 SUBSET_SIZE = 170
 DIAGNOSTIC_SIZE = 512
 RESERVE_SIZE = POOL_SIZE - SUBSETS * SUBSET_SIZE - DIAGNOSTIC_SIZE  # 4 = (1536 - 512) mod 6
-VAL_SET_SIZE = H01_VAL_SET_SIZE  # train()'s H01 validation split, which the pool must exclude
-VAL_SPLIT_SEED = H01_VAL_SPLIT_SEED
+VAL_SET_SIZE = GSELECT_VAL_SET_SIZE  # train()'s H01 validation split, which the pool must exclude
+VAL_SPLIT_SEED = GSELECT_VAL_SPLIT_SEED
 NCURVE_SIZES = (25, 50, 100, 200, 400)
 NCURVE_DRAWS = 5
 NCURVE_SEED_BASE = 20261202  # draw i (in (n, draw) order) uses NCURVE_SEED_BASE + i; declared in the manifest

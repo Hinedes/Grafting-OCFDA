@@ -31,14 +31,14 @@ import os
 from typing import Any, Mapping, Sequence
 
 from ..protocol.b1_constants import B1_OCFDA_K
-from .constants import H01_PROTOCOL, H01_VAL_SET_SIZE, H01_VAL_SPLIT_SEED
+from .constants import GSELECT_PROTOCOL, GSELECT_VAL_SET_SIZE, GSELECT_VAL_SPLIT_SEED
 
 METADATA_NAME = "supertuning_config.json"  # fine_tuning.train.checkpoints.METADATA_NAME
 
 # The contract the frozen H01 admission encodes today. k=57 is that historical protocol's value (it is B1's k); another
 # contract declares its own. Admissible calibration units are not declared by this contract: an experiment declares
 # them (owner D1), so a contract without them cannot qualify a scored checkpoint.
-H01_CONTRACT: dict[str, Any] = {"protocol": H01_PROTOCOL, "validation_split": (H01_VAL_SET_SIZE, H01_VAL_SPLIT_SEED),
+GSELECT_CONTRACT: dict[str, Any] = {"protocol": GSELECT_PROTOCOL, "validation_split": (GSELECT_VAL_SET_SIZE, GSELECT_VAL_SPLIT_SEED),
                                 "ocfda_k": B1_OCFDA_K, "admissible_units": None}
 
 COMMON = ("protocol", "method", "gselect_arm", "training_seed", "bf16", "geometry", "ocfda_k", "support_sha256",
@@ -294,7 +294,7 @@ def _file_evidence(files: Mapping[str, str], metadata: Mapping[str, Any]) -> tup
     return checked, failed
 
 
-def qualify(metadata: Mapping[str, Any], contract: Mapping[str, Any] = H01_CONTRACT, *,
+def qualify(metadata: Mapping[str, Any], contract: Mapping[str, Any] = GSELECT_CONTRACT, *,
             files: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Verdict of ``metadata`` under ``contract``: qualified / not_qualified / insufficient_evidence.
 
@@ -382,9 +382,9 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description="Provenance report and qualification of an H01 checkpoint's metadata.")
     parser.add_argument("checkpoint_dir")
     parser.add_argument("--split", nargs=2, type=int, metavar=("SIZE", "SEED"),
-                        default=list(H01_CONTRACT["validation_split"]))
+                        default=list(GSELECT_CONTRACT["validation_split"]))
     parser.add_argument("--unit", action="append", default=None, help="admissible calibration unit (repeatable)")
-    parser.add_argument("--k", type=int, default=H01_CONTRACT["ocfda_k"])
+    parser.add_argument("--k", type=int, default=GSELECT_CONTRACT["ocfda_k"])
     parser.add_argument("--support-json", default=None, help="support.json to check the metadata's support hash against")
     parser.add_argument("--support-manifest", default=None, help="the support manifest (select_support / arms output)")
     parser.add_argument("--scores", default=None, help="the scores.pt the scoring manifest names")
@@ -394,7 +394,7 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parser.parse_args(argv)
     with open(os.path.join(args.checkpoint_dir, METADATA_NAME), encoding="utf-8") as fh:
         metadata = json.load(fh)
-    contract = dict(H01_CONTRACT, validation_split=tuple(args.split), ocfda_k=args.k, admissible_units=args.unit)
+    contract = dict(GSELECT_CONTRACT, validation_split=tuple(args.split), ocfda_k=args.k, admissible_units=args.unit)
     files = {} if args.no_checkpoint else {"checkpoint_dir": args.checkpoint_dir}
     for name, value in (("support_json", args.support_json), ("support_manifest", args.support_manifest),
                         ("scores", args.scores), ("calibration_manifest", args.calibration_manifest)):

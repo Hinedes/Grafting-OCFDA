@@ -11,7 +11,7 @@ from ..foundation.artifacts import sha256_file
 from .calibration import split_identity, split_indices
 
 
-def _h01_validation_split(dataset: Any, data_path: str, val_set_size: int, val_split_seed: int, gselect_arm: str,
+def _gselect_validation_split(dataset: Any, data_path: str, val_set_size: int, val_split_seed: int, gselect_arm: str,
                           support_provenance: Mapping[str, Any]) -> dict:
     """Identity of the split train() is about to hold out. A scored arm's calibration pool excludes one split of one
     source file; the run must hold out that same split of that same file, whatever split its protocol declares."""
@@ -28,7 +28,7 @@ def _h01_validation_split(dataset: Any, data_path: str, val_set_size: int, val_s
     return validation_split
 
 
-def _h01_metadata(gselect_arm: str, support_provenance: Mapping[str, Any], determinism: Mapping[str, Any],
+def _gselect_metadata(gselect_arm: str, support_provenance: Mapping[str, Any], determinism: Mapping[str, Any],
                   validation_split: Mapping[str, Any], admissible_calibration_units: Optional[list]) -> dict:
     """The H01-specific part of checkpoint metadata (the rest is shared with every OCFDA run)."""
 
@@ -37,7 +37,7 @@ def _h01_metadata(gselect_arm: str, support_provenance: Mapping[str, Any], deter
             "admissible_calibration_units": admissible_calibration_units}
 
 
-def _h01_determinism() -> dict:
+def _gselect_determinism() -> dict:
     """G-SELECT training policy (Revision 4 D7): deterministic algorithms on, TF32 off, cuBLAS workspace pinned.
 
     Set before the model is loaded (no cuBLAS handle exists yet); the B1 path never calls this. Returns the record kept

@@ -17,8 +17,8 @@ from dense_plus_sparse_linear_plus_lora import get_dense_plus_sparse_plus_lora_m
 
 from ..graft.graft_artifact import load_graft
 from ..graft.ocfda import get_ocfda_model
-from ..selection.arm_checkpoint_admission import _validate_h01_metadata, _verify_h01_support_hash
-from ..selection.constants import H01_PROTOCOL
+from ..selection.arm_checkpoint_admission import _validate_gselect_metadata, _verify_gselect_support_hash
+from ..selection.constants import GSELECT_PROTOCOL
 from ..protocol.b1_checkpoint_admission import _validate_b1_host_metadata, _validate_b1_provenance
 from ..protocol.b1_constants import (
     B1_PROTOCOL,
@@ -100,7 +100,7 @@ def load_checkpoint(
     metadata = load_metadata(checkpoint_dir)
     adapter_name = metadata.get("adapter_name")
     method = metadata.get("method", adapter_name)
-    if adapter_name == "ocfda" and metadata.get("protocol") not in {None, B1_PROTOCOL, H01_PROTOCOL}:
+    if adapter_name == "ocfda" and metadata.get("protocol") not in {None, B1_PROTOCOL, GSELECT_PROTOCOL}:
         raise RuntimeError("OCFDA checkpoints require B1 or H01 protocol metadata")
     _validate_b1_provenance(metadata, checkpoint_dir, base_model)
     base_model = base_model or metadata.get("base_model")
@@ -179,8 +179,8 @@ def load_checkpoint(
                 ):
                     raise RuntimeError("B1 checkpoint OCFDA metadata does not match the frozen protocol")
                 support_seed = int(metadata["support_seed"])
-            elif protocol == H01_PROTOCOL:
-                _validate_h01_metadata(metadata)
+            elif protocol == GSELECT_PROTOCOL:
+                _validate_gselect_metadata(metadata)
                 support_seed = None
             elif protocol is None:
                 supports = metadata.get("ocfda_supports")
@@ -208,8 +208,8 @@ def load_checkpoint(
             )
             if metadata.get("ocfda_trainable_scalars") != model.optimizer_trainable_params:
                 raise RuntimeError("Checkpoint OCFDA budget does not match the reconstructed adapter")
-            if protocol == H01_PROTOCOL:
-                _verify_h01_support_hash(model, metadata)
+            if protocol == GSELECT_PROTOCOL:
+                _verify_gselect_support_hash(model, metadata)
             if protocol == B1_PROTOCOL:
                 _validate_b1_host_metadata(metadata)
             load_graft(model, checkpoint_dir, strict_b1=protocol == B1_PROTOCOL)

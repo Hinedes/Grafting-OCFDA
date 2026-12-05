@@ -135,7 +135,7 @@ class ArmIdentity(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "complete support provenance"):  # unverified record
             arms.check_record("importance", dict(record, scores_verified=None))
 
-    def test_h01_train_records_the_declared_arm(self):
+    def test_gselect_train_records_the_declared_arm(self):
         manifest = arms.write_random_support(self.dir / "r", 7001, **SHAPE, k=C.K)
         seen = {}
         argv = ["train_arm", "--model", "m", "--train-data", "d.json", "--artifact-manifest", "a.json",
@@ -149,7 +149,7 @@ class ArmIdentity(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 train_arm.main()
 
-    def test_h01_train_passes_its_declared_split_to_admission(self):
+    def test_gselect_train_passes_its_declared_split_to_admission(self):
         """O1c: the split the CLI hands train() is the split custody is asked to admit at load."""
         from fine_tuning.selection import calibration as cal
 
@@ -163,7 +163,7 @@ class ArmIdentity(unittest.TestCase):
         base = ["train_arm", "--model", "m", "--train-data", "d.json", "--artifact-manifest", "a.json",
                 "--support-json", str(self.dir / "r" / "support.json"), "--support-manifest",
                 str(self.dir / "r" / "manifest.json"), "--arm", "random", "--output-dir", str(self.dir), "--seed", "1"]
-        for extra, want in (([], (cal.H01_VAL_SET_SIZE, cal.H01_VAL_SPLIT_SEED)),
+        for extra, want in (([], (cal.GSELECT_VAL_SET_SIZE, cal.GSELECT_VAL_SPLIT_SEED)),
                             (["--val-set-size", "200", "--val-split-seed", "7"], (200, 7))):
             with self.subTest(extra=extra), mock.patch.object(train_arm, "load_support_with_provenance", load), \
                     mock.patch.object(train_arm, "train", lambda **k: None), mock.patch.object(sys, "argv", base + extra):
@@ -289,7 +289,7 @@ class TrainingDeterminismAndArmValidation(unittest.TestCase):
         def fail(*args, **kw):
             raise _Load()
 
-        with mock.patch.object(finetune, "_h01_determinism", determinism), \
+        with mock.patch.object(finetune, "_gselect_determinism", determinism), \
                 mock.patch.object(finetune.AutoModelForCausalLM, "from_pretrained", side_effect=fail), \
                 mock.patch.object(finetune.AutoTokenizer, "from_pretrained", side_effect=fail), \
                 mock.patch.object(finetune, "load_dataset", side_effect=fail):
@@ -298,7 +298,7 @@ class TrainingDeterminismAndArmValidation(unittest.TestCase):
             except _Load:
                 return "reached_load"
 
-    def h01(self, **override):
+    def gselect_kwargs(self, **override):
         kwargs = dict(adapter_name="ocfda", protocol="H01-GSELECT", supports=self.SUPPORTS, l_intended=True,
                       support_seed=None, method_name="h01-random", gselect_arm="random",
                       support_provenance={"arm": "random", "support_sha256": "a" * 64, "seed": 7001,
@@ -307,9 +307,9 @@ class TrainingDeterminismAndArmValidation(unittest.TestCase):
         kwargs.update(override)
         return kwargs
 
-    def test_h01_sets_the_determinism_policy_before_loading(self):
+    def test_gselect_sets_the_determinism_policy_before_loading(self):
         policy = mock.Mock(return_value={})
-        self.assertEqual(self._train(policy, **self.h01()), "reached_load")
+        self.assertEqual(self._train(policy, **self.gselect_kwargs()), "reached_load")
         policy.assert_called_once_with()
         b1 = mock.Mock(return_value={})
         self._train(b1, adapter_name="ocfda", artifact_manifest_path=self.manifest, optimizer_name="adamw")
@@ -319,7 +319,7 @@ class TrainingDeterminismAndArmValidation(unittest.TestCase):
         before = (torch.are_deterministic_algorithms_enabled(), torch.backends.cuda.matmul.allow_tf32,
                   torch.backends.cudnn.allow_tf32)
         try:
-            record = finetune._h01_determinism()
+            record = finetune._gselect_determinism()
             self.assertTrue(torch.are_deterministic_algorithms_enabled())
             self.assertFalse(torch.backends.cuda.matmul.allow_tf32 or torch.backends.cudnn.allow_tf32)
             self.assertEqual(record["deterministic_algorithms"], True)
@@ -345,7 +345,7 @@ class TrainingDeterminismAndArmValidation(unittest.TestCase):
                  ("ocfda_geometry='aligned' and bf16=True", dict(bf16=False))]
         for pattern, override in cases:
             with self.subTest(pattern=pattern), self.assertRaisesRegex(ValueError, pattern):
-                self._train(mock.Mock(), **self.h01(**override))
+                self._train(mock.Mock(), **self.gselect_kwargs(**override))
         with self.assertRaisesRegex(ValueError, "require protocol='H01-GSELECT'"):
             self._train(mock.Mock(), adapter_name="ocfda", gselect_arm="random", artifact_manifest_path=self.manifest)
 
@@ -365,12 +365,12 @@ class TrainingDeterminismAndArmValidation(unittest.TestCase):
             num_key_value_heads=2))
 
         def run(provenance):
-            with mock.patch.object(finetune, "_h01_determinism", mock.Mock(return_value={})), \
+            with mock.patch.object(finetune, "_gselect_determinism", mock.Mock(return_value={})), \
                     mock.patch.object(finetune.AutoModelForCausalLM, "from_pretrained", side_effect=host), \
                     mock.patch.object(finetune.AutoTokenizer, "from_pretrained", return_value=mock.MagicMock()), \
                     mock.patch.object(finetune, "load_dataset", side_effect=_Data()):
                 try:
-                    finetune.train(base_model="unused", **self.h01(supports=payload["supports"],
+                    finetune.train(base_model="unused", **self.gselect_kwargs(supports=payload["supports"],
                                                                   support_provenance=provenance))
                 except _Data:
                     return "reached_data"
@@ -387,11 +387,11 @@ class TrainingDeterminismAndArmValidation(unittest.TestCase):
         for unit, declared in (("pool", None), ("subset_0", None), ("pool", ["pool", "subset_0"]),
                                ("subset_0", ["subset_0"])):
             with self.subTest(unit=unit, declared=declared):
-                self.assertEqual(self._train(mock.Mock(), **self.h01(**scored, support_provenance=scored_record(
+                self.assertEqual(self._train(mock.Mock(), **self.gselect_kwargs(**scored, support_provenance=scored_record(
                     payload, unit), admissible_calibration_units=declared)), "reached_load")
         for unit, declared in (("pool", ["subset_0"]), ("subset_0", [])):
             with self.subTest(unit=unit, declared=declared), self.assertRaisesRegex(ValueError, "not admissible"):
-                self._train(mock.Mock(), **self.h01(**scored, support_provenance=scored_record(payload, unit),
+                self._train(mock.Mock(), **self.gselect_kwargs(**scored, support_provenance=scored_record(payload, unit),
                                                     admissible_calibration_units=declared))
 
     def test_training_split_must_correspond_to_the_calibration_custody(self):
@@ -410,16 +410,16 @@ class TrainingDeterminismAndArmValidation(unittest.TestCase):
             num_key_value_heads=2))
         custody_split = split_identity(range(3), 3, 42)  # a declared 3/42 split, but not the indices 3/42 gives here
         record = scored_record(payload, validation=custody_split, source_sha256=sha256_file(str(data)))
-        with mock.patch.object(finetune, "_h01_determinism", mock.Mock(return_value={})), \
+        with mock.patch.object(finetune, "_gselect_determinism", mock.Mock(return_value={})), \
                 mock.patch.object(finetune.AutoModelForCausalLM, "from_pretrained", side_effect=host), \
                 mock.patch.object(finetune.AutoTokenizer, "from_pretrained", return_value=mock.MagicMock()), \
                 self.assertRaisesRegex(ValueError, "does not correspond to the calibration custody"):
             finetune.train(base_model="unused", data_path=str(data), val_set_size=3, val_split_seed=42,
-                           **self.h01(method_name="h01-importance", gselect_arm="importance",
+                           **self.gselect_kwargs(method_name="h01-importance", gselect_arm="importance",
                                       supports=payload["supports"], support_provenance=record))
 
 
-class H01SplitCorrespondence(unittest.TestCase):
+class SplitCustodyCorrespondence(unittest.TestCase):
     """D3: the invariant is correspondence with custody, for whatever split the run declares."""
 
     def setUp(self):
@@ -442,7 +442,7 @@ class H01SplitCorrespondence(unittest.TestCase):
 
     def check(self, size, seed, custody_split, source=None, arm="importance"):
         record = scored_record(self.payload, validation=custody_split, source_sha256=source or self.source)
-        return finetune._h01_validation_split(self.data, str(self.path), size, seed, arm, record)
+        return finetune._gselect_validation_split(self.data, str(self.path), size, seed, arm, record)
 
     def test_declared_splits_that_correspond_are_accepted_and_identified(self):
         for size, seed in ((10, 42), (5, 7), (0, 42)):  # 0: no validation split, which custody must then also record
@@ -460,7 +460,7 @@ class H01SplitCorrespondence(unittest.TestCase):
 
     def test_random_arm_records_its_split_without_custody(self):
         record = {"arm": "random"}
-        self.assertEqual(finetune._h01_validation_split(self.data, str(self.path), 5, 7, "random", record),
+        self.assertEqual(finetune._gselect_validation_split(self.data, str(self.path), 5, 7, "random", record),
                          self.identity(5, 7))
 
 if __name__ == "__main__":

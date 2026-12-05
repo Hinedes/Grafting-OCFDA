@@ -37,7 +37,7 @@ def small_payload():
     )
 
 
-class H01SupportTests(unittest.TestCase):
+class SupportFormatTests(unittest.TestCase):
     def test_canonical_sorts_and_hashes(self):
         payload = small_payload()
         self.assertEqual(payload["format"], SUPPORT_FORMAT)

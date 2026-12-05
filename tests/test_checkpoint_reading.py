@@ -47,31 +47,31 @@ def new_checkpoint(arm="importance", unit="subset_0", split=SPLIT, custody_split
               "scores_verified": True, "custody_verified": True,
               "calibration": {"manifest_sha256": "m" * 64, "unit": unit, "unit_sha256": "u" * 64,
                               "source_sha256": "s" * 64, "validation": custody_split}}
-    return dict(base(arm), **finetune._h01_metadata(arm, record, DETERMINISM, split, declared))
+    return dict(base(arm), **finetune._gselect_metadata(arm, record, DETERMINISM, split, declared))
 
 
-class H01KIsAProtocolValue(unittest.TestCase):
+class ProtocolKIsAValue(unittest.TestCase):
     """(a), (b), (c): a valid H01 metadata dict is read for any positive int k, and still not qualified off-contract."""
 
     def test_reader_admits_a_k_other_than_b1s_57(self):
-        checkpoints._validate_h01_metadata(dict(new_checkpoint(), ocfda_k=16))
-        checkpoints._validate_h01_metadata(dict(new_checkpoint(), ocfda_k=57))
+        checkpoints._validate_gselect_metadata(dict(new_checkpoint(), ocfda_k=16))
+        checkpoints._validate_gselect_metadata(dict(new_checkpoint(), ocfda_k=57))
 
     def test_reader_refuses_k_that_is_not_a_positive_int(self):
         for k in (0, -1, "57", True, None):
             with self.subTest(k=k):
                 with self.assertRaisesRegex(RuntimeError, "H01 checkpoint OCFDA metadata"):
-                    checkpoints._validate_h01_metadata(dict(new_checkpoint(), ocfda_k=k))
+                    checkpoints._validate_gselect_metadata(dict(new_checkpoint(), ocfda_k=k))
 
-    def test_k16_metadata_is_still_not_qualified_by_the_h01_contract(self):
+    def test_k16_metadata_is_still_not_qualified_by_the_gselect_contract(self):
         verdict = A.qualify(dict(new_checkpoint(), ocfda_k=16))
         self.assertEqual(verdict["verdict"], "not_qualified")
         self.assertIn("ocfda_k", [m["field"] for m in verdict["mismatched"]])
 
     def test_k57_metadata_is_still_admitted_and_still_qualifies(self):
         meta = new_checkpoint()
-        checkpoints._validate_h01_metadata(meta)
-        self.assertEqual(A.qualify(meta, dict(A.H01_CONTRACT, admissible_units=["subset_0"]))["verdict"], "qualified")
+        checkpoints._validate_gselect_metadata(meta)
+        self.assertEqual(A.qualify(meta, dict(A.GSELECT_CONTRACT, admissible_units=["subset_0"]))["verdict"], "qualified")
 
 
 class ProtocolLessOcfdaIsReadByRepresentation(unittest.TestCase):

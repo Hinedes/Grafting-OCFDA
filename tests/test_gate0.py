@@ -373,7 +373,7 @@ class ScoringCliCustody(unittest.TestCase):
 
         from fine_tuning.selection import select_support
 
-        cls.h01_score = select_support
+        cls.gselect_score = select_support
         cls.tmp = tempfile.TemporaryDirectory()
         root = cls.root = Path(cls.tmp.name)
         tok = AutoTokenizer.from_pretrained(str(SNAPSHOT), local_files_only=True)
@@ -403,7 +403,7 @@ class ScoringCliCustody(unittest.TestCase):
                  torch.backends.cudnn.allow_tf32)
         try:  # select_support sets process-wide determinism for its own process; keep it out of the other tests
             with mock.patch.object(sys, "argv", argv), mock.patch("builtins.print"):
-                cls.h01_score.main()
+                cls.gselect_score.main()
         finally:
             torch.use_deterministic_algorithms(state[0])
             torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32 = state[1], state[2]

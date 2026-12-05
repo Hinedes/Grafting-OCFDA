@@ -36,9 +36,9 @@ from ..gperf.training import LOSS_HEADS, loss_head_report as _loss_head_report, 
 
 from ..graft.graft_artifact import save_graft
 
-from ..selection.arm_record import _h01_determinism, _h01_metadata, _h01_validation_split
+from ..selection.arm_record import _gselect_determinism, _gselect_metadata, _gselect_validation_split
 from ..selection.arms import ARMS as GSELECT_ARMS, check_record as check_gselect_record, random_support
-from ..selection.qualification import missing_required as h01_missing_required
+from ..selection.qualification import missing_required as gselect_missing_required
 from ..selection.objective import LIntendedCollator
 from ..protocol.training_contracts import check_manifest_pin, check_ocfda_request
 from ..graft.support_format import canonical_support, support_sha256
@@ -204,7 +204,7 @@ def train(
     elif supports is not None or l_intended or gselect_arm is not None or support_provenance is not None \
             or admissible_calibration_units is not None:
         raise ValueError("explicit supports / l_intended / arm provenance require protocol='H01-GSELECT'")
-    determinism = _h01_determinism() if protocol == "H01-GSELECT" else None
+    determinism = _gselect_determinism() if protocol == "H01-GSELECT" else None
     if adapter_name == "ocfda":
         target_modules = list(OCFDA_PROJECTIONS)
         check_ocfda_request(
@@ -562,7 +562,7 @@ def train(
 
     validation_split = None
     if protocol == "H01-GSELECT":  # the split this run holds out, and its correspondence with calibration custody
-        validation_split = _h01_validation_split(data["train"], data_path, val_set_size, val_split_seed, gselect_arm,
+        validation_split = _gselect_validation_split(data["train"], data_path, val_set_size, val_split_seed, gselect_arm,
                                                  support_provenance)
     if val_set_size > 0:
         train_val = data["train"].train_test_split(
@@ -768,9 +768,9 @@ def train(
                 }
             )
         if protocol == "H01-GSELECT":
-            metadata.update(_h01_metadata(gselect_arm, support_provenance, determinism, validation_split,
+            metadata.update(_gselect_metadata(gselect_arm, support_provenance, determinism, validation_split,
                                           admissible_calibration_units))
-            missing = h01_missing_required(metadata)
+            missing = gselect_missing_required(metadata)
             if missing:  # a new checkpoint carries the provenance its declared protocol requires
                 raise RuntimeError(f"H01-GSELECT checkpoint metadata lacks required provenance: {missing}")
         if adapter_name == "ocfda":

@@ -83,7 +83,7 @@ def _data_points(tokenizer):
     return [short, long_prompt, exact, *others]
 
 
-def _set_h01_score_pad(tokenizer):
+def _set_gselect_score_pad(tokenizer):
     # Mirrors fine_tuning/selection/select_support.py, which the scorer uses before collating.
     tokenizer.pad_token_id = 0
     tokenizer.padding_side = "left"
@@ -156,7 +156,7 @@ class TrainPipelineTests(unittest.TestCase):
         return [{k: list(rows[_key(p)][k]) for k in KEYS} for p in self.cases]
 
     def _calibration_collator(self):
-        _set_h01_score_pad(self.tokenizer)
+        _set_gselect_score_pad(self.tokenizer)
         return LIntendedCollator(
             DataCollatorForSeq2Seq(self.tokenizer, pad_to_multiple_of=8, return_tensors="pt", padding=True)
         )
@@ -233,7 +233,7 @@ class TrainPipelineTests(unittest.TestCase):
         self.assertTrue(torch.equal(cal_batch["labels"], expected))
         self.assertEqual(count_labels(cal_batch["labels"]), count_shifted(cal_batch["labels"]))
 
-    def test_l_intended_train_run_h01_ocfda_path(self):
+    def test_l_intended_train_run_gselect_ocfda_path(self):
         payload = canonical_support(
             {str(layer): {p: list(range(57)) for p in OCFDA_PROJECTIONS} for layer in range(2)},
             num_layers=2,
@@ -273,7 +273,7 @@ class TrainPipelineTests(unittest.TestCase):
         )
         self._check_masking_collator(captured)
 
-    def _h01_save(self, output_dir):
+    def _gselect_save(self, output_dir):
         """train() through the real save path with a Trainer that takes zero steps (no optimisation, CPU)."""
 
         class NoStepTrainer:
@@ -299,7 +299,7 @@ class TrainPipelineTests(unittest.TestCase):
                                   "validation": split_identity([], 0, 42),
                                   "source_sha256": sha256_file(str(self.data_path))}}
         with mock.patch.object(gperf_training, "Trainer", NoStepTrainer), \
-                mock.patch.object(finetune, "_h01_determinism", lambda: {
+                mock.patch.object(finetune, "_gselect_determinism", lambda: {
                     "deterministic_algorithms": True, "warn_only": False, "cuda_matmul_tf32": False,
                     "cudnn_tf32": False, "cublas_workspace_config": ":4096:8"}):
             finetune.train(base_model=str(self.model_dir), data_path=str(self.data_path), output_dir=str(output_dir),
@@ -310,12 +310,12 @@ class TrainPipelineTests(unittest.TestCase):
                            gselect_arm="importance", support_provenance=record, bf16=True, save_model=True,
                            admissible_calibration_units=["pool"])
 
-    def test_new_h01_checkpoint_carries_the_provenance_its_protocol_requires(self):
+    def test_new_gselect_checkpoint_carries_the_provenance_its_protocol_requires(self):
         """D2/D3: a checkpoint train() writes has every required field, including its effective split."""
         from fine_tuning.selection import qualification
 
         out = Path(self.tmp.name) / "saved"
-        self._h01_save(out)
+        self._gselect_save(out)
         metadata = json.loads((out / qualification.METADATA_NAME).read_text())
         self.assertEqual(qualification.missing_required(metadata), [])
         self.assertEqual(metadata["validation_split"], split_identity([], 0, 42))
@@ -324,10 +324,10 @@ class TrainPipelineTests(unittest.TestCase):
         # incomplete H01 metadata is refused before anything is written
         bad = Path(self.tmp.name) / "refused"
         drop = lambda *a: {k: v for k, v in real(*a).items() if k != "validation_split"}  # noqa: E731
-        real = finetune._h01_metadata
-        with mock.patch.object(finetune, "_h01_metadata", drop), \
+        real = finetune._gselect_metadata
+        with mock.patch.object(finetune, "_gselect_metadata", drop), \
                 self.assertRaisesRegex(RuntimeError, "lacks required provenance"):
-            self._h01_save(bad)
+            self._gselect_save(bad)
         self.assertFalse((bad / qualification.METADATA_NAME).exists())
 
 

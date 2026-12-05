@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fine_tuning.train import finetune
 from fine_tuning.train.finetune import train
-from fine_tuning.selection.arm_checkpoint_admission import _validate_h01_metadata, _verify_h01_support_hash
+from fine_tuning.selection.arm_checkpoint_admission import _validate_gselect_metadata, _verify_gselect_support_hash
 from fine_tuning.graft.support_format import (
     assert_support_matches_model,
     canonical_support,
@@ -44,7 +44,7 @@ class TinyModel(torch.nn.Module):
         self.config = SimpleNamespace(hidden_size=4, intermediate_size=6)
 
 
-class H01LegacyTests(unittest.TestCase):
+class TrainSupportPathTests(unittest.TestCase):
     def test_train_defaults_preserve_b1(self):
         signature = inspect.signature(train)
         self.assertIs(signature.parameters["l_intended"].default, False)
@@ -166,12 +166,12 @@ class H01LegacyTests(unittest.TestCase):
             "geometry": "aligned",
             "support_sha256": support_sha256(payload),
         }
-        _verify_h01_support_hash(model, metadata)
+        _verify_gselect_support_hash(model, metadata)
         metadata["support_sha256"] = "0" * 64
         with self.assertRaises(RuntimeError):
-            _verify_h01_support_hash(model, metadata)
+            _verify_gselect_support_hash(model, metadata)
 
-    def test_h01_metadata_validation(self):
+    def test_gselect_metadata_validation(self):
         valid = {
             "method": "h01-importance",
             "geometry": "aligned",
@@ -189,8 +189,8 @@ class H01LegacyTests(unittest.TestCase):
             "support_provenance": {"arm": "importance", "support_sha256": "a" * 64},
             "determinism": {"deterministic_algorithms": True},
         }
-        _validate_h01_metadata(valid)
-        _validate_h01_metadata(dict(valid, method="h01-random", gselect_arm="random",
+        _validate_gselect_metadata(valid)
+        _validate_gselect_metadata(dict(valid, method="h01-random", gselect_arm="random",
                                     support_provenance={"arm": "random", "support_sha256": "a" * 64}))
         for key, value in (
             ("gselect_arm", "random"),
@@ -207,7 +207,7 @@ class H01LegacyTests(unittest.TestCase):
             invalid = dict(valid)
             invalid[key] = value
             with self.assertRaises(RuntimeError):
-                _validate_h01_metadata(invalid)
+                _validate_gselect_metadata(invalid)
 
     def test_seeded_verification_still_rejects_mismatch(self):
         mismatched = {

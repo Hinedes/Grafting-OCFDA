@@ -63,7 +63,7 @@ class DummyPadCollator:
         }
 
 
-class H01ObjectiveTests(unittest.TestCase):
+class LIntendedObjectiveTests(unittest.TestCase):
     def test_mask_first_real_label(self):
         labels = [
             [-100, -100, 5, 6, 2],

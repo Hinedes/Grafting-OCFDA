@@ -5,10 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 from ..graft.support_format import canonical_support, support_sha256
-from .arms import ARMS as H01_ARMS
+from .arms import ARMS as GSELECT_ARMS
 
 
-def _validate_h01_metadata(metadata: dict[str, Any]) -> None:
+def _validate_gselect_metadata(metadata: dict[str, Any]) -> None:
     support_hash = metadata.get("support_sha256")
     try:
         valid_hash = (
@@ -21,7 +21,7 @@ def _validate_h01_metadata(metadata: dict[str, Any]) -> None:
     arm = metadata.get("gselect_arm")
     provenance = metadata.get("support_provenance")
     if (
-        arm not in H01_ARMS
+        arm not in GSELECT_ARMS
         or metadata.get("method") != f"h01-{arm}"
         or not isinstance(provenance, dict)
         or provenance.get("arm") != arm
@@ -45,7 +45,7 @@ def _validate_h01_metadata(metadata: dict[str, Any]) -> None:
         raise RuntimeError("H01 checkpoint OCFDA metadata does not match the frozen protocol")
 
 
-def _verify_h01_support_hash(model: Any, metadata: dict[str, Any]) -> None:
+def _verify_gselect_support_hash(model: Any, metadata: dict[str, Any]) -> None:
     body = getattr(model, "model", None)
     layers = getattr(body, "layers", None)
     if layers is None:

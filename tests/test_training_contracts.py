@@ -94,7 +94,7 @@ class DirectContractCallTests(unittest.TestCase):
     def test_pin_is_a_noop_without_a_declared_protocol(self):
         check_manifest_pin(None, None, base_model="m", model_revision="r", tokenizer_revision="")
 
-    def test_h01_is_held_to_the_request_rules(self):
+    def test_gselect_is_held_to_the_request_rules(self):
         with self.assertRaises(ValueError) as caught:
             check_ocfda_request("H01-GSELECT", artifact_manifest_path="", optimizer_name="adamw",
                                 weight_decay=0.0, ocfda_k=57)
@@ -114,7 +114,7 @@ class DirectContractCallTests(unittest.TestCase):
         check_ocfda_request("H01-GSELECT", artifact_manifest_path="manifest.json", optimizer_name="adamw",
                             weight_decay=0.0, ocfda_k=57)
 
-    def test_h01_is_held_to_the_pin(self):
+    def test_gselect_is_held_to_the_pin(self):
         with self.assertRaises(ValueError) as caught:
             check_manifest_pin("H01-GSELECT", None, base_model="m", model_revision="r", tokenizer_revision="r")
         self.assertEqual(str(caught.exception), NOT_A_B1_MANIFEST)
