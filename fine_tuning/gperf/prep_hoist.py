@@ -1,4 +1,4 @@
-"""Prep-hoist block (G-PERF, opt-in; ported from the validated Rung 3 component r3_prep.py ca2b2d0a...):
+"""Prep-hoist block (G-PERF, opt-in; ported from the validated r3_prep.py ca2b2d0a...):
 decision-independent next-step preparation computed before the beam decision.
 
 Producer: right after _update_model_kwargs_for_generation (forward t enqueued, beam decision not yet made), compute

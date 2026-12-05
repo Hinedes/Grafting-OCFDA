@@ -1,7 +1,7 @@
 """Scoped evaluator-process settings for the G-PERF backend.
 
-Owner decision (2026-11-22): one CPU intra-op thread and fill_uninitialized_memory=False are approved for the
-experimental evaluator process only, with deterministic algorithms kept on. evaluator_process() applies both
+One CPU intra-op thread and fill_uninitialized_memory=False apply to the experimental evaluator process only,
+with deterministic algorithms kept on. evaluator_process() applies both
 and restores the previous values on exit; the G-PERF backend takes the reference path unless this scope is
 active, so neither setting can reach training. Training entry points never enter it.
 The intended use is a dedicated evaluation process (supertuning-eval --decode_backend gperf): dedicated=True also

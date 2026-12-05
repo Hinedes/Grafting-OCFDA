@@ -1,8 +1,8 @@
-"""T5 block (G-PERF, opt-in; ported verbatim from the validated Pass-2 grouped_sdpa.py 7c15b584...): zero-copy grouped decode SDPA for q_len == 1 (runtime patch only).
+"""Zero-copy grouped decode SDPA for q_len == 1 (G-PERF, opt-in; runtime patch only), ported verbatim from the
+validated grouped_sdpa.py 7c15b584...
 
-The function below is copied verbatim from frontier-20261122/t5/src/t5_run.py (sha256 91682eb2...).
-scope() must be entered OUTSIDE probe_decode.chunk_run: attention_scope captures registry["sdpa"]
-when it starts and forwards to it.
+The function below is copied verbatim from t5_run.py (sha256 91682eb2...). The patch is visible only inside
+scope(): a graph captured outside it embeds the unmodified HF attention, so enter the scope before capture.
 """
 from contextlib import contextmanager
 from unittest.mock import patch

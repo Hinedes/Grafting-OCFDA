@@ -5,7 +5,7 @@ with each block installed as a reversible scope that keeps its own contract, sta
 Requests outside compat's validated envelope run the plain reference path (counted in stats). One G-PERF generation
 at a time per process (exclusive(); a concurrent or nested one raises), in a dedicated single-threaded evaluator.
 
-Per supported request: segmented T4 graphs for the request's row count (captured once, inside the Graft
+Per supported request: segmented decoder-layer graphs for the request's row count (captured once, inside the Graft
 column-write scope, into one owned-output shared pool per bank), grouped-query decode SDPA, host shadow + packed
 scorer (one sync per step), lazy fused K/V reorder/append, and (prep=True, the default inside this opt-in backend)
 decision-independent next-step preparation hoisted before the beam decision. Exact dispatch accounting is recorded
@@ -73,7 +73,7 @@ class GPerfDecoder:
         self.model = model
         self.check = check      # blocks' check modes (host shadow, fused K/V, prep): verify every step; slower
         self.strict = strict    # raise if the dispatch accounting of a run deviates
-        self.prep = prep        # prep_hoist block; off reproduces the 5062d95 backend exactly
+        self.prep = prep        # prep_hoist block; off keeps preparation in the beam loop
         self.seg = None
         self.pools = {}
         self.captures = {}

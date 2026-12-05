@@ -1,4 +1,4 @@
-"""Exact chunked LM-head cross-entropy (Liger Phase 3; geometry fixed by the 2026-11-23 divergence ladder).
+"""Exact chunked LM-head cross-entropy.
 
 The two LM-head GEMMs run at HF eager's own shapes; only the fp32 cross-entropy is chunked:
 
@@ -16,7 +16,7 @@ The two LM-head GEMMs run at HF eager's own shapes; only the fp32 cross-entropy 
 
 Why this geometry: row-chunked GEMMs select other cuBLAS kernels than eager's full-size GEMM at most shapes
 (backward dLogits @ W on chunks, and the forward GEMM on 1-row chunks), whereas fp32 log_softmax and its backward
-were measured row-count independent (LIGER_PROMOTION.md, divergence ladder). Memory: one BF16 [B*T, V] buffer
+were measured row-count independent. Memory: one BF16 [B*T, V] buffer
 (shared by logits and dLogits) plus bounded FP32 chunk buffers, instead of eager's FP32 [B*T, V] copies.
 
 The gradient computed during the forward pass assumes the upstream gradient HF would deliver: fp32(1)/N for
@@ -53,8 +53,8 @@ STATS = Counter()
 # (device name, torch, transformers, hidden, vocab, weight dtype, chunk_mem_const) -> (max batch, max seq len,
 # seq multiple):
 # every (batch 1..max, seq len multiple..max step multiple) label shape was verified bit for bit against the HF eager
-# head (loss and input gradient) under both deterministic and default cuBLAS settings (LIGER_PROMOTION.md, sweep 2:
-# 512/512 x 2). Nothing outside the swept grid is claimed.
+# head (loss and input gradient) under both deterministic and default cuBLAS settings (512 of 512 swept label
+# shapes, both settings). Nothing outside the swept grid is claimed.
 VALIDATED = {
     ("NVIDIA GeForce RTX 5070 Ti", "2.11.0+cu128", "4.48.3", 2048, 128256, "torch.bfloat16", 8): (16, 256, 8),
 }

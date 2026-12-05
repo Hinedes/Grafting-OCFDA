@@ -1,8 +1,8 @@
 """Validated-environment and request checks for the G-PERF backend.
 
 Anything outside the validated envelope returns a reason, and the backend then runs the unmodified reference
-path instead of an unverified optimization. The envelope is what the G-PERF gates and the 120-prompt cohort
-validation covered: torch 2.11.x (CUDA), transformers 4.48.3, compute capability 12.0, Triton available,
+path instead of an unverified optimization. The envelope is what was validated, on the frozen 120-prompt
+validation cohort: torch 2.11.x (CUDA), transformers 4.48.3, compute capability 12.0, Triton available,
 Llama 16 layers / 32 query heads / 8 KV heads / head_dim 64 with SDPA, BF16, every MLP projection an attached
 OCFDALinear on the deterministic (non-fast) path with a contiguous support, the model's own forward (inside
 lifecycle.evaluation_view: its class forward, exposed in place of Accelerate's wrapper), no forward hooks or instance
@@ -49,12 +49,12 @@ FINGERPRINTS = {
 }
 
 
-_DECORATORS = (torch.no_grad()(lambda: None).__code__,)  # HF's own @torch.no_grad() (LlamaRotaryEmbedding.forward)
+_DECORATORS = (torch.no_grad()(lambda: None).__code__,)  # HF's own @torch.no_grad() (LlamaRotaryEmbedding)
 
 
 def source_sha(obj):
     f = obj
-    while hasattr(f, "__wrapped__"):  # getsource unwraps: a functools.wraps patch would hash as the function it wraps
+    while hasattr(f, "__wrapped__"):  # getsource unwraps: a functools.wraps patch would hash what it wraps
         if getattr(f, "__code__", None) not in _DECORATORS:
             raise TypeError(f"{getattr(obj, '__qualname__', obj)} is wrapped by an unvalidated decorator")
         f = f.__wrapped__
@@ -122,7 +122,7 @@ def environment_reason():
 
 
 def global_hooks():
-    """S2: global module forward hooks would silently not run for submodules replayed inside a graph."""
+    """Global module forward hooks would silently not run for submodules replayed inside a graph."""
     from torch.nn.modules import module
 
     return bool(module._global_forward_hooks or module._global_forward_pre_hooks)

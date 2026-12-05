@@ -1,13 +1,14 @@
-"""Graft column-write block (G-PERF, opt-in; ported from the validated Pass-3 graft_colwrite.py bb216567...,
-with Triton optional so CPU-only installs import this module): OCFDA gate/up correction with the deterministic scatter_ replaced by a column-write kernel.
+"""Graft column-write block (G-PERF, opt-in; ported from the validated graft_colwrite.py bb216567...; Triton is
+optional so CPU-only installs import this module): OCFDA
+gate/up correction with the deterministic scatter_ replaced by a column-write kernel.
 
 OCFDALinear.forward (exact default path, gate/up) builds  scattered = zeros(...); scattered.scatter_(-1, support, d)
 and returns result + scattered. Under torch.use_deterministic_algorithms(True), scatter_ runs the sort-based
-deterministic index_put_ (~20 kernels per call; 2.08 ms per decode step in Pass 3 Stage A). With UNIQUE in-bounds
-support indices a scatter is a plain copy: scattered[n, support[k]] = d[n, k]. This block keeps every other
-statement of the original forward literally (F.linear, autocast-off, .to(fp32), matmul, .to(bf16), zeros, final
-add) and replaces only the scatter_ call by one Triton kernel that copies the 57 BF16 values per row bit-for-bit.
-Hence scattered, and the returned tensor, are bitwise identical by construction.
+deterministic index_put_ (~20 kernels per call). With UNIQUE in-bounds support indices a scatter is a plain copy:
+scattered[n, support[k]] = d[n, k]. This block keeps every other statement of the original forward literally
+(F.linear, autocast-off, .to(fp32), matmul, .to(bf16), zeros, final add) and replaces only the scatter_ call by one
+Triton kernel that copies the 57 BF16 values per row bit-for-bit. Hence scattered, and the returned tensor, are
+bitwise identical by construction.
 
 Contract (anything else -> the unmodified OCFDALinear.forward, counted):
   gate/up projection, graft enabled, not fast_path, grad disabled, CUDA BF16 result, contiguous operands,
@@ -61,7 +62,7 @@ def _support_ok(support, out_features):
     # .data can swap a tensor's layout without moving its pointer or version: the key covers the full layout
     key = (support.data_ptr(), tuple(support.shape), support.stride(), support.dtype, support._version, out_features)
     hit = _VERIFIED.get(id(support))
-    if hit is not None and hit[0]() is support and hit[1] == key:  # same live tensor, same storage and version
+    if hit is not None and hit[0]() is support and hit[1] == key:
         return hit[2]
     s = support.detach()
     ok = bool(s.ndim == 1 and s.is_contiguous() and s.dtype == torch.long and s.numel() > 0)
@@ -98,7 +99,6 @@ def forward(self, input):
         shape = (*selected_delta.shape[:-1], self.out_features)
         scattered = torch.zeros(shape, dtype=result.dtype, device=result.device)
         indices = self.graft_support.to(device=result.device)
-        # original: scattered.scatter_(-1, indices.expand(selected_delta.shape[:-1] + (indices.numel(),)), selected_delta)
         column_write(scattered, indices, selected_delta.contiguous())
         STATS["kernel"] += 1
         return result + scattered

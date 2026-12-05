@@ -1,4 +1,5 @@
-"""Host-shadow block (G-PERF, opt-in; ported from the validated Pass-2 host_shadow.py cb1d0ecc...): host-side shadows of the beam loop's integer bookkeeping, to remove decision-free syncs.
+"""Host-side shadows of the beam loop's integer bookkeeping, to remove decision-free syncs (G-PERF, opt-in; ported
+from the validated host_shadow.py cb1d0ecc...).
 
 Shadows (CPU tensors / ints, updated with the same integer operations HF performs on the device):
   input_ids       initialised once per generate; advanced by the scorer from its own CPU beam decisions
@@ -86,7 +87,7 @@ def _ge(cache_position, input_ids):
 
 @contextmanager
 def scope(model, check=False):
-    """Install the shadows for generate calls on this model. Enter outside probe_decode.chunk_run."""
+    """Install the shadows for generate calls on this model; one scope per generate call."""
     if type(model).prepare_inputs_for_generation is not GenerationMixin.prepare_inputs_for_generation:
         raise ValueError("model overrides prepare_inputs_for_generation; the literal copy would not apply")
     stats = {"generates": 0, "used": Counter(), "fallbacks": Counter(), "verified": Counter()}

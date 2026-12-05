@@ -1,7 +1,7 @@
-"""T4 block: segmented decode-layer CUDA graphs for an unchanged HF 4.48.3 Llama (G-PERF, opt-in).
+"""Segmented decode-layer CUDA graphs for an unchanged HF 4.48.3 Llama (G-PERF, opt-in).
 
-One reversible scope; nothing persists after it exits. Ported from the validated G-PERF Pass-2 block
-(segmented_decode.py sha256 ed47674a...); the only changes are the in-package state import, an optional
+One reversible scope; nothing persists after it exits. Ported from the validated segmented_decode.py
+(sha256 ed47674a...); the only changes are the in-package state import, an optional
 graph_factory (default: graph_pool.OwnedGraph with a private pool) and decode_examples taking tokenized inputs.
 
 Per decoder layer and per captured row count:
@@ -264,7 +264,7 @@ class SegmentedDecode:
     def _eligible(self, i, layer, h, cache, output_attentions, position_embeddings):
         if torch.is_grad_enabled():
             return "grad", None
-        if _global_hooks():  # S2: registered mid-request; graph replay would skip them
+        if _global_hooks():  # registered mid-request: graph replay would skip them
             return "global_hooks", None
         if output_attentions:
             return "output_attentions", None

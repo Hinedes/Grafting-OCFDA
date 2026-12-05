@@ -42,7 +42,7 @@ def graph_state(mlp):
             return None
         state.append((id(p), p.projection, p.out_features, p.graft_enabled, p.fast_path,
                       *(storage(t) for t in (p.weight, p.bias, p.graft_support, p.graft_delta)),
-                      # S1: a captured column write never re-validates its support, so any in-place support edit
+                      # a captured column write never re-validates its support, so any in-place support edit
                       # must invalidate the graph (the eager path re-validates per version)
                       None if p.graft_support is None else p.graft_support._version))
     return tuple(state)

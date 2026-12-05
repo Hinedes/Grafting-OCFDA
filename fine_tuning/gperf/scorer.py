@@ -1,10 +1,10 @@
 """Beam scorers (G-PERF, opt-in).
 
-BulkBeamScorer: ported from the validated G-PERF decode-pipeline component (beam_bulk.py, BulkBeamScorer only;
+BulkBeamScorer: ported from the validated decode-pipeline component (beam_bulk.py, BulkBeamScorer only;
 the probe-harness imports are replaced by the BEAMS constant). GPU top-k and cache stay on the device; the
 unmodified HF BeamSearchScorer.process / finalize run on CPU after a bulk copy of their inputs.
 
-PackedBulkBeamScorer: ported from the validated Pass-2 packed_scorer.py (f4249f97...). One byte-packed
+PackedBulkBeamScorer: ported from the validated packed_scorer.py (f4249f97...). One byte-packed
 device->host copy of the top-k results per step (the step's only sync), input_ids read from the host shadow,
 unmodified HF scoring on CPU, one pinned non-blocking host->device copy of the three outputs. Byte packing is a
 reinterpretation, so every value is bit-identical. Without an active shadow of matching shape it behaves exactly

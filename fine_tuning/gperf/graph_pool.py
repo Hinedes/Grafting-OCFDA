@@ -1,6 +1,6 @@
 """Graph-pool block (G-PERF, opt-in): one shared CUDA Graph memory pool per segmented bank, with OWNED outputs.
 
-Ported from the validated Pass-3 segmented_pool.py (8d1e478f...), with the pool passed explicitly instead of
+Ported from the validated segmented_pool.py (8d1e478f...), with the pool passed explicitly instead of
 patching torch.cuda.graph at capture time.
 
 Contract: all graphs of one bank draw intermediates from ONE private pool (Stage A: each graph's own pool

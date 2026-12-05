@@ -1,4 +1,5 @@
-"""K/V block (G-PERF, opt-in; ported verbatim from the validated Pass-2 kv_fused.py 8d56a642...): lazy beam reorder fused into the next K/V append (HF 4.48.3 DynamicCache).
+"""Lazy beam reorder fused into the next K/V append, HF 4.48.3 DynamicCache (G-PERF, opt-in; ported verbatim from the
+validated kv_fused.py 8d56a642...).
 
 Original per decode step and layer (two full traversals and materializations of the cache):
     reorder_cache:  K = K.index_select(0, beam_idx)            (after the beam decision, 32 dispatches)
