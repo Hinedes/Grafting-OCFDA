@@ -29,7 +29,7 @@ from .data_integrity import audit_overlap, write_heldout
 
 MODEL_ID = "meta-llama/Llama-3.2-1B"
 MODEL_REVISION = "5d853ed7d16ac794afa8f5c9c7f59f4e9c950954"
-SUPERTUNING_COMMIT = "3e961f0bb7ca49417f3804d7a61b24af58fab21d"
+SUPERTUNING_COMMIT = "47fc69c5cba6957934b97f806964a662676e70dd"
 TRAIN_BLOB_SHA = "e72c024ec9957e8f7e67d2478450ac8851b666a7"
 TRAIN_BYTES = 12_098_055
 TARGET_MODULES = "q_proj,k_proj,v_proj,o_proj,gate_proj,up_proj,down_proj"

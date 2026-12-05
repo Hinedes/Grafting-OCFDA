@@ -286,5 +286,6 @@ kept separately.
 
 The training pipeline and Math17K benchmark come from
 [Super-Tuning](https://github.com/vectozavr/SuperTuning), pinned at commit
-`3e961f0bb7ca49417f3804d7a61b24af58fab21d`. Its MIT notice is kept in
+`3e961f0bb7ca49417f3804d7a61b24af58fab21d` (`47fc69c5cba6957934b97f806964a662676e70dd` in this
+repository's history). Its MIT notice is kept in
 `LICENSE`. Grafting and OCFDA are by Amantur Saliev (Hinedes). MIT.
