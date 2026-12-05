@@ -1,4 +1,4 @@
-"""GPU regression gates for the opt-in G-PERF backend (ported from the G-PERF contract gates).
+"""GPU contract gates for the opt-in G-PERF backend.
 
 Skipped unless the validated environment is present (compat.environment_reason() is None) and a test endpoint
 is configured: GPERF_TEST_ENDPOINT (OCFDA checkpoint directory) and GPERF_TEST_DATASET (directory with
@@ -69,7 +69,7 @@ def test_source_fingerprints_match_the_validated_libraries():
     assert compat.fingerprint_mismatches() == ()
 
 
-# ---------------------------------------------------------------- Graft column write (R gate)
+# ---------------------------------------------------------------- Graft column write
 
 @torch.no_grad()
 def test_graft_column_write_is_bitwise_and_mutations_are_detected(setup):
@@ -129,7 +129,7 @@ def test_graft_column_write_is_bitwise_and_mutations_are_detected(setup):
 
 @torch.no_grad()
 def test_support_metadata_swap_falls_back_bitwise():
-    """Active probe: a validated support swapped (same pointer) to a strided view must take the eager path, bitwise."""
+    """A validated support swapped (same pointer) to a strided view must take the eager path, bitwise."""
     from fine_tuning.gperf import graft_colwrite as gc
     from fine_tuning.graft.ocfda import OCFDALinear
 
@@ -175,7 +175,7 @@ def test_strided_support_takes_the_reference_path(setup):
         s.data = original
 
 
-# ---------------------------------------------------------------- graph pool ownership (D gate)
+# ---------------------------------------------------------------- graph pool ownership
 
 class _PlainSharedPool:
     """Negative control only: one shared pool with outputs left inside it (the hazard OwnedGraph removes)."""
@@ -245,7 +245,7 @@ def test_graph_pool_ownership_under_shuffled_replay(setup, variant, expect_misma
     assert (bad > 0) == expect_mismatch
 
 
-# ---------------------------------------------------------------- T4 lifecycle (gate_t4 subset)
+# ---------------------------------------------------------------- lifecycle
 
 @torch.no_grad()
 def test_segmented_lifecycle_guards(setup):

@@ -89,7 +89,7 @@ class CalibrationCustody(unittest.TestCase):
             calibration.materialize(forged, "subset_2", str(tampered))
 
     def test_validation_split_record_is_rechecked(self):
-        """G6c: the split the pool excludes is re-checked on read and recomputed against the source on use."""
+        """The split the pool excludes is re-checked on read and recomputed against the source on use."""
         for field, value in (("size", 121), ("indices_sha256", "0" * 64)):
             bad = json.loads(json.dumps(self.manifest))
             bad["validation"][field] = value
@@ -116,7 +116,7 @@ class CalibrationCustody(unittest.TestCase):
             calibration.materialize(forged, "subset_2")
 
     def test_materialize_reestablishes_the_heldout_guarantee(self):
-        """O1c: the held-out check build_manifest made is made again where the calibration records are used."""
+        """The held-out check build_manifest makes is made again where the calibration records are used."""
         bench = Path(self.tmp.name) / "bench"
         (bench / "bench0").mkdir(parents=True)
         (bench / "bench0" / "test.json").write_text(json.dumps([{"instruction": "an item training does not hold"}]))
@@ -134,7 +134,7 @@ class CalibrationCustody(unittest.TestCase):
         # ``audit_overlap`` files a benchmark item that duplicates a source item as overlap, never as held-out, so a
         # genuine directory cannot put a calibration item in the held-out set: the refusal is driven through the
         # mechanism, with the recorded counts kept, which is the only state a historical manifest's count check lets
-        # through. (O2b's benchmark hashes catch this same tampering as a content change of the new manifest.)
+        # through.
         poisoned = source[unit[0]]["instruction"]
         real = calibration.audit_overlap
 
@@ -154,7 +154,7 @@ class CalibrationCustody(unittest.TestCase):
         self.assertEqual(len(calibration.materialize(clean, "subset_1")), 170)  # and with the real audit
 
     def test_heldout_identity_is_the_content_hash_of_a_new_manifest(self):
-        """O2b: a benchmark whose content changes with the same count is refused; a historical manifest keeps counts."""
+        """A benchmark whose content changes with the same count is refused; a historical manifest keeps counts."""
         bench = Path(self.tmp.name) / "hashbench"
         (bench / "bench0").mkdir(parents=True)
         (bench / "bench0" / "test.json").write_text(json.dumps([{"instruction": "o2b held-out item one"}]))
@@ -174,7 +174,7 @@ class CalibrationCustody(unittest.TestCase):
             calibration.materialize(manifest, "subset_0", heldout_dataset_dir=str(changed))
         with self.assertRaisesRegex(ValueError, "held-out benchmarks differ"):
             calibration.calibration_resource_report(manifest, heldout_dataset_dir=str(changed))
-        historical = json.loads(json.dumps(manifest))  # the shape a manifest built before O2b has
+        historical = json.loads(json.dumps(manifest))  # the shape of a manifest that records only counts
         del historical["heldout_benchmarks"]["sha256"]
         self.assertEqual(len(calibration.materialize(historical, "subset_0", heldout_dataset_dir=str(changed))),
                          170)
@@ -184,7 +184,7 @@ class CalibrationCustody(unittest.TestCase):
         self.assertEqual(historical_report["source"]["identity"], "sha256")
 
     def test_resources_resolve_explicit_then_recorded_then_foundation_default(self):
-        """O2b: a manifest recorded elsewhere materializes here from the explicit argument or from the FD default."""
+        """A manifest recorded elsewhere materializes here from the explicit argument or from the FD default."""
         bench = Path(self.tmp.name) / "resbench"
         (bench / "bench0").mkdir(parents=True)
         (bench / "bench0" / "test.json").write_text(json.dumps([{"instruction": "o2b held-out item three"}]))
@@ -221,7 +221,7 @@ class CalibrationCustody(unittest.TestCase):
                 calibration.materialize(manifest, "subset_0", str(elsewhere / "math_17k.json"))
 
     def test_a_fallback_location_with_wrong_content_is_refused(self):
-        """O2b: resolution decides where to read; identity decides whether what is read is the manifest's resource."""
+        """Resolution decides where to read; identity decides whether what is read is the manifest's resource."""
         bench = Path(self.tmp.name) / "wrongbench"
         (bench / "bench0").mkdir(parents=True)
         (bench / "bench0" / "test.json").write_text(json.dumps([{"instruction": "o2b held-out item four"}]))
@@ -249,7 +249,7 @@ class CalibrationCustody(unittest.TestCase):
                 calibration.materialize(manifest, "subset_0", calibration.DEFAULT_TRAIN_DATA)
 
     def test_another_declared_split_has_its_own_custody(self):
-        """D3: a protocol declaring another split gets a pool that excludes that split, recorded as such."""
+        """A protocol declaring another split gets a pool that excludes that split, recorded as such."""
         other = calibration.build_manifest(val_set_size=200, val_split_seed=7)
         split = calibration.manifest_split(other)
         self.assertEqual((split["size"], split["split_seed"]), (200, 7))
@@ -437,7 +437,7 @@ class ScoringCliCustody(unittest.TestCase):
         for arm, out in (("importance", self.top), ("low", self.bottom)):
             payload, record = arms.load_support_with_provenance(arm, out / "support.json", out / "manifest.json")
             self.assertEqual(record["calibration"]["unit"], "ncurve_n25_d0")
-            # with its calibration manifest the record is custody-verified and complete for train() (D1, D3)
+            # with its calibration manifest the record is custody-verified and complete for train()
             _, verified = arms.load_support_with_provenance(arm, out / "support.json", out / "manifest.json",
                                                                 self.root / "calibration.json")
             self.assertEqual(verified["calibration"]["validation"], calibration.manifest_split(self.calibration))

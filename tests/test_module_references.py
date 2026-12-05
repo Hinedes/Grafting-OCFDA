@@ -1,8 +1,4 @@
-"""Static check: every ``python -m fine_tuning...`` command the code prints or runs names a module that exists.
-
-R2 moved modules into Pillar packages; a printed run sequence kept the pre-R2 path (competitive_gate plan) and told
-the operator to run a module that no longer existed.
-"""
+"""Static check: every ``python -m fine_tuning...`` command the code prints or runs names a module that exists."""
 
 from __future__ import annotations
 

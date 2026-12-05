@@ -79,8 +79,8 @@ def test_no_grad_input_skips_gradient_buffers():
 
 @pytest.mark.parametrize("rows", [1, T - 1, B * (T - 1)])
 def test_gemms_run_at_eager_full_shape(rows, monkeypatch):
-    """The parity fix: exactly one forward [B*T, H] x [H, V] and one backward [B*T, V] x [V, H] GEMM, whatever the CE
-    chunking (row-chunked GEMMs select other cuBLAS kernels than eager's; LIGER_PROMOTION.md)."""
+    """Exactly one forward [B*T, H] x [H, V] and one backward [B*T, V] x [V, H] GEMM, whatever the CE chunking
+    (row-chunked GEMMs select other cuBLAS kernels than eager's)."""
     real, shapes = torch.mm, []
     monkeypatch.setattr(torch, "mm", lambda a, b, **k: shapes.append((tuple(a.shape), tuple(b.shape))) or real(a, b, **k))
     hidden, weight, labels = _case(seed=3)

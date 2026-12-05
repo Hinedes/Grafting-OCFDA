@@ -311,7 +311,7 @@ class TrainPipelineTests(unittest.TestCase):
                            admissible_calibration_units=["pool"])
 
     def test_new_gselect_checkpoint_carries_the_provenance_its_protocol_requires(self):
-        """D2/D3: a checkpoint train() writes has every required field, including its effective split."""
+        """A checkpoint train() writes has every required field, including its effective split."""
         from fine_tuning.selection import qualification
 
         out = Path(self.tmp.name) / "saved"

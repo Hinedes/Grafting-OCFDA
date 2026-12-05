@@ -39,7 +39,7 @@ class ScorerPrecisionAndRetention(unittest.TestCase):
         ref = torch.stack([C.scorer_norms(self.host_g, layer) for layer in range(C.LAYERS)])
         self.assertEqual((s64.dtype, s32.dtype), (torch.float64, torch.float32))
         torch.testing.assert_close(s64, ref, rtol=1e-12, atol=1e-15)
-        self.assertFalse(torch.equal(s32.double(), s64))  # the dtype argument now governs the products
+        self.assertFalse(torch.equal(s32.double(), s64))  # the dtype argument governs the products
         torch.testing.assert_close(s32.double(), ref, rtol=C.F32_RTOL, atol=C.F32_ATOL)
 
     def test_unsupported_scorer_dtype_rejected(self):
@@ -104,7 +104,7 @@ class ArmIdentity(unittest.TestCase):
             arms.support_provenance("importance", payload, dict(manifest, support_sha256="0" * 64))
 
     def test_scored_support_is_verified_against_its_recorded_scores(self):
-        """G6a: the file path train_arm uses checks scores.pt and re-derives the support from it."""
+        """The file path train_arm uses checks scores.pt and re-derives the support from it."""
         from fine_tuning.selection.importance_scorer import select_supports, write_scoring_artifacts
 
         scores = torch.arange(C.LAYERS * C.INTERMEDIATE, dtype=torch.float32).reshape(C.LAYERS, C.INTERMEDIATE) % 7
@@ -115,7 +115,7 @@ class ArmIdentity(unittest.TestCase):
                                                                                  d / "manifest.json")
         payload, record = load(self.dir / "s")
         self.assertIs(record["scores_verified"], True)
-        with self.assertRaisesRegex(ValueError, "complete support provenance"):  # custody not yet verified (D1/D3)
+        with self.assertRaisesRegex(ValueError, "complete support provenance"):  # custody is not verified
             arms.check_record("importance", record)
         # a manifest that names a support which is not the top-k of its scores
         bottom = select_supports(-scores, k=C.K, **SHAPE)
@@ -150,7 +150,7 @@ class ArmIdentity(unittest.TestCase):
                 train_arm.main()
 
     def test_gselect_train_passes_its_declared_split_to_admission(self):
-        """O1c: the split the CLI hands train() is the split custody is asked to admit at load."""
+        """The split the CLI hands train() is the split custody is asked to admit at load."""
         from fine_tuning.selection import calibration as cal
 
         arms.write_random_support(self.dir / "r", 7001, **SHAPE, k=C.K)
@@ -184,7 +184,7 @@ def scored_record(payload, unit="subset_0", validation=None, source_sha256="s" *
 
 
 class CalibrationCustodyOfScoredSupports(unittest.TestCase):
-    """D1: SELECT produces and verifies supports from the pool or a declared subset alike; admissibility is not its call."""
+    """SELECT produces and verifies supports from the pool or a declared subset alike; admissibility is not its call."""
 
     @classmethod
     def setUpClass(cls):
@@ -234,7 +234,7 @@ class CalibrationCustodyOfScoredSupports(unittest.TestCase):
             arms.verify_calibration_custody(self.record("pool", manifest_sha256="0" * 64), self.path)
 
     def test_the_declared_split_reaches_manifest_admission(self):
-        """O1c: admission checks the split the caller declares; ``None`` reads without a declaration, as before."""
+        """Admission checks the split the caller declares; ``None`` reads without a declaration."""
         self.assertIs(arms.verify_calibration_custody(self.record("pool"), self.path,
                                                           split=(120, 42))["custody_verified"], True)
         self.assertEqual(arms.verify_calibration_custody(self.record("pool"), self.path, split=(120, 42)),
@@ -332,7 +332,7 @@ class TrainingDeterminismAndArmValidation(unittest.TestCase):
                  ("requires method_name='h01-random'", dict(method_name="h01-importance")),
                  ("support provenance", dict(support_provenance={"arm": "importance", "support_sha256": "a" * 64})),
                  ("support provenance", dict(support_provenance=None)),
-                 # G6b: a hand-built record must be as complete as the one support_provenance returns
+                 # a hand-built record must be as complete as the one support_provenance returns
                  ("complete support provenance", dict(support_provenance={"arm": "random", "support_sha256": "a" * 64})),
                  ("complete support provenance", dict(support_provenance={
                      "arm": "random", "support_sha256": "a" * 64, "seed": "7001",
@@ -340,7 +340,7 @@ class TrainingDeterminismAndArmValidation(unittest.TestCase):
                  ("complete support provenance", dict(method_name="h01-importance", gselect_arm="importance",
                                                       support_provenance={"arm": "importance",
                                                                           "support_sha256": "a" * 64})),
-                 # G6b: what G-SELECT checkpoint admission requires at load is required before training
+                 # what checkpoint admission requires at load is required before training
                  ("ocfda_geometry='aligned' and bf16=True", dict(ocfda_geometry="spread")),
                  ("ocfda_geometry='aligned' and bf16=True", dict(bf16=False))]
         for pattern, override in cases:
@@ -350,14 +350,14 @@ class TrainingDeterminismAndArmValidation(unittest.TestCase):
             self._train(mock.Mock(), adapter_name="ocfda", gselect_arm="random", artifact_manifest_path=self.manifest)
 
     def test_random_arm_is_redrawn_from_its_recorded_seed_after_supports_resolve(self):
-        """G6b: a direct train() call cannot pair a random support with a seed that does not draw it."""
+        """A direct train() call cannot pair a random support with a seed that does not draw it."""
 
         class _Data(Exception):
             pass
 
         from transformers import LlamaConfig, LlamaForCausalLM
 
-        shape = dict(num_layers=2, hidden_size=16, intermediate_size=64)  # B1 OCFDA fixes k=57
+        shape = dict(num_layers=2, hidden_size=16, intermediate_size=64)  # support size k=57
         payload, manifest = arms.random_support(7001, **shape, k=57)
         good = arms.support_provenance("random", payload, manifest)
         host = lambda *a, **k: LlamaForCausalLM(LlamaConfig(
@@ -380,7 +380,7 @@ class TrainingDeterminismAndArmValidation(unittest.TestCase):
             run(dict(good, seed=7002))
 
     def test_unit_admissibility_is_the_experiments_declaration(self):
-        """D1: undeclared admits any custodied unit (recorded as undeclared); a declaration is enforced before load."""
+        """Undeclared admits any custodied unit (recorded as undeclared); a declaration is enforced before load."""
         payload = canonical_support(generate_supports(intermediate_size=C.INTERMEDIATE, num_layers=C.LAYERS, k=C.K,
                                                       geometry="aligned", support_seed=1), **SHAPE, k=C.K)
         scored = dict(method_name="h01-importance", gselect_arm="importance")
@@ -395,7 +395,7 @@ class TrainingDeterminismAndArmValidation(unittest.TestCase):
                                                     admissible_calibration_units=declared))
 
     def test_training_split_must_correspond_to_the_calibration_custody(self):
-        """D3, through train(): the split is checked against custody after the data loads, before any training."""
+        """Through train(): the split is checked against custody after the data loads, before any training."""
         from transformers import LlamaConfig, LlamaForCausalLM
 
         from fine_tuning.foundation.artifacts import sha256_file
@@ -420,7 +420,7 @@ class TrainingDeterminismAndArmValidation(unittest.TestCase):
 
 
 class SplitCustodyCorrespondence(unittest.TestCase):
-    """D3: the invariant is correspondence with custody, for whatever split the run declares."""
+    """The invariant is correspondence with custody, for whatever split the run declares."""
 
     def setUp(self):
         from datasets import Dataset

@@ -1,7 +1,7 @@
-"""R4b: save_graft refuses an artifact whose recorded supports and graft_support buffers describe different Grafts.
+"""save_graft refuses an artifact whose recorded supports and graft_support buffers describe different Grafts.
 
-Covers CE2 (buffer reordered in place) at the serialization boundary and the recorded-k lead.  In-memory detection
-of an altered buffer before saving is out of scope.
+Covers a buffer reordered in place at the serialization boundary, and a recorded k that disagrees with the buffers.
+In-memory detection of an altered buffer before saving is out of scope.
 """
 
 import copy

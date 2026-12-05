@@ -1,6 +1,5 @@
-"""Negative controls for B1's tree guard after the reviewed G-SELECT/G-PERF paths were admitted to
-B1_ALLOWED_TREE_CHANGES: an exact-path allowlist must still reject any other changed or untracked file. Needs a
-Git checkout (like tests/test_run_b1.py)."""
+"""Negative controls for B1's tree guard: an exact-path allowlist in B1_ALLOWED_TREE_CHANGES must still reject any
+other changed or untracked file. Needs a Git checkout (like tests/test_run_b1.py)."""
 
 import os
 import pathlib

@@ -1,6 +1,6 @@
 """CPU contract tests for the opt-in G-PERF decode backend (run in CI; no CUDA needed).
 
-Ported from the G-PERF CPU gates. Mutation tests reproduce known defects and require the contract test to fail.
+Mutation tests inject a known defect and require the contract test to fail.
 """
 
 from contextlib import contextmanager, nullcontext
@@ -17,7 +17,7 @@ from fine_tuning.gperf import segmented as sd
 HF_4483 = pytest.mark.skipif(transformers.__version__ != "4.48.3", reason="segment split pinned to transformers 4.48.3")
 
 
-# ---------------------------------------------------------------- T4 segmented split (tiny random Llama, FP32)
+# ---------------------------------------------------------------- segmented split (tiny random Llama, FP32)
 
 def _tiny():
     from transformers import LlamaConfig
@@ -262,7 +262,7 @@ def test_strided_support_is_refused():
 
 
 def test_support_metadata_swap_is_rechecked():
-    """Active probe: same tensor, same data_ptr and (possibly) same version, but a different stride via .data."""
+    """Same tensor, same data_ptr and (possibly) same version, but a different stride via .data."""
     graft_colwrite._VERIFIED.clear()
     store = torch.arange(6)
     s = store[:3].clone()
@@ -341,8 +341,8 @@ def test_compat_request_requires_evaluator_process():
 
 @HF_4483
 def test_request_rejects_layers_the_capture_contract_refuses(monkeypatch):
-    """bd64491 runtime review: a projection forward hook passed request_reason, then LayerGraphs refused the capture
-    (fingerprint None) in the middle of the request. The request guard now applies the capture contract itself."""
+    """A projection forward hook must be refused by request_reason itself, not left for LayerGraphs to refuse the
+    capture (fingerprint None) in the middle of the request."""
     from fine_tuning.gperf import state
     from fine_tuning.graft.ocfda import OCFDALinear
 
@@ -401,10 +401,9 @@ def _request_envelope(monkeypatch):
 
 @HF_4483
 def test_decoder_layer_itself_is_part_of_the_capture_contract(monkeypatch):
-    """main 158bc43 review: the contract covered the layer's children only. The graph path replaces the layer's own
-    forward, so an instance or class-level override of it (functools.wraps included) was silently bypassed, a forward
-    hook on it also ran during the capture's extra generation, and post-import class-level patches of a captured
-    child's forward or of the RoPE functions SEG1 runs were replayed stale from the graphs."""
+    """The capture contract covers the decoder layer itself, not only its children: the graph path replaces the
+    layer's own forward, runs one extra generation in which a forward hook also fires, and replays captured children's
+    forwards and the RoPE functions SEG1 runs from its graphs."""
     import functools
     from types import MethodType
 
@@ -484,7 +483,7 @@ def test_request_rejects_hooks_and_forward_overrides_anywhere_in_the_model(monke
 
 @HF_4483
 def test_source_fingerprints_do_not_read_through_wrappers(monkeypatch):
-    """inspect.getsource unwraps functools.wraps, so a wrapped class-level patch hashed as the stock function."""
+    """inspect.getsource unwraps functools.wraps, so a fingerprint must compare the wrapper, not the stock function."""
     import functools
 
     from transformers.models.llama.modeling_llama import LlamaDecoderLayer, LlamaRotaryEmbedding
@@ -520,8 +519,7 @@ def _settings_restored():
 
 
 def test_dedicated_evaluator_restores_every_setting_after_normal_and_exceptional_exit():
-    """main 158bc43 review: evaluate_checkpoint turned deterministic algorithms on and TF32 off for the rest of the
-    process. evaluator_process(dedicated=True) owns them now, with the approved evaluator settings."""
+    """The dedicated scope: deterministic algorithms on, TF32 off, one thread, fill_uninitialized_memory False."""
     with _settings_restored():
         torch.use_deterministic_algorithms(False)
         torch.backends.cuda.matmul.allow_tf32 = torch.backends.cudnn.allow_tf32 = True
@@ -596,13 +594,10 @@ ADMITTED = ("defaults", "legacy_on", "legacy_off")  # the precision states the l
 @pytest.mark.parametrize("state", ADMITTED + ("medium", "new_matmul_tf32", "new_global_tf32", "new_cudnn_tf32",
                                               "conv_rnn_ieee", "mkldnn_matmul_bf16", "mkldnn_conv_bf16"))
 def test_dedicated_evaluator_restores_the_whole_precision_state(state):
-    """1ecb4c1 review: the dedicated scope's legacy TF32 writes change the new fp32_precision API state (tf32 -> ieee
-    even where torch refuses to read the legacy flag, "none" -> "ieee" from the defaults, "medium" left unreadable),
-    and the legacy-flag restore could not undo that. Where the qualified legacy writes cannot turn TF32 off (the new API
-    holds cuDNN TF32), the scope stays inactive: every request takes reference under unchanged settings.
-    d8939cc closure review: the admission is now a read-only predicate before any write, admitting only the states the
-    legacy flags produce (cuDNN conv/RNN ieee changed getter readability; mkldnn matmul bf16 activated a scope whose
-    math state the capture contract could not read). A subprocess per state: that API state cannot be reset here."""
+    """Admission is a read-only predicate before any write, admitting only the states the legacy TF32 flags produce
+    ("defaults", legacy on, legacy off). Any other state (new fp32_precision API values, cuDNN conv/RNN ieee, mkldnn
+    bf16) leaves the scope inactive: every request takes the reference path under unchanged settings. One subprocess
+    per state: that API state cannot be reset in-process."""
     import json
     import subprocess
     import sys
@@ -656,8 +651,8 @@ def test_rejected_request_runs_under_reference_settings_and_accepted_one_under_t
 
 
 def test_explicit_gperf_unbatched_never_opens_the_evaluator(monkeypatch, tmp_path):
-    """d8939cc closure review: --decode_backend gperf with generation_batch_size=1 entered the dedicated evaluator scope
-    although unbatched generation always runs the reference path."""
+    """With generation_batch_size=1 the gperf backend must not open the dedicated evaluator scope: unbatched
+    generation always runs the reference path."""
     from types import SimpleNamespace
 
     from fine_tuning.evaluation import evaluate_checkpoint as ec
@@ -737,7 +732,7 @@ def test_gperf_backend_takes_reference_path_outside_envelope():
     assert sum(v for k, v in dec.stats.items() if k.startswith("reference:")) == 1
 
 
-# ---------------------------------------------------------------- prep hoist (decision-independent preparation)
+# ---------------------------------------------------------------- prep hoist
 
 def _generate(model, prompts_ids, prep=None):
     from contextlib import nullcontext
@@ -814,7 +809,7 @@ def test_prep_hoist_mismatched_objects_take_the_original_path():
     assert p.pending is None and p.stats["discarded"] == 1  # nothing outlives the scope
 
 
-# ---------------------------------------------------------------- safety repairs S1 / S2
+# ---------------------------------------------------------------- graph state and global hooks
 
 def _graft_mlp():
     from fine_tuning.gperf import state
@@ -864,8 +859,6 @@ def test_global_hooks_refuse_the_graph_paths():
     assert not compat.global_hooks()
 
 
-# ---------------------------------------------------------------- release hardening (independent audit of 684f5c0)
-
 def test_decoder_for_does_not_retain_the_model():
     import gc
     import weakref
@@ -880,7 +873,7 @@ def test_decoder_for_does_not_retain_the_model():
     alive = weakref.ref(m)
     del m
     gc.collect()
-    assert alive() is None  # a global cache keyed by the model kept it alive through decoder.model
+    assert alive() is None  # the cache must not keep the model alive through decoder.model
 
 
 def test_decoder_for_refuses_different_options():

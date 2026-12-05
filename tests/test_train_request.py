@@ -1,4 +1,4 @@
-"""O4: the public request ``grafting train MODEL DATASET`` on CPU, end to end, on a tiny local Llama.
+"""The public request ``grafting train MODEL DATASET`` on CPU, end to end, on a tiny local Llama.
 
 A real run: real optimizer steps through the ordinary path, a Graft parameter that actually changes, the GRAFT
 ownership checks, a v2 artifact that reloads onto a fresh host and reproduces the trained logits. Hardware and

@@ -96,9 +96,9 @@ def test_unwrapped_model_gets_no_instance_attribute():
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_unsupported_wrapper_stays_in_place_without_an_exception(kind):
-    """main 158bc43 review: the view raised for a custom forward under Accelerate's wrapper or a double prepare (an
-    exception in auto mode instead of the reference path), and exposed _original_forward under a custom wrapper
-    stacked on Accelerate's (bypassing it). Only Accelerate's own wrapper chain is replaced now."""
+    """Only Accelerate's own wrapper chain is replaced: a custom forward under it, or a double prepare, keeps its
+    wrapper in place and runs the reference path instead of raising, and a custom wrapper stacked on Accelerate's must
+    not expose _original_forward."""
     m = Tiny()
     f = unsupported(kind, m)
     assert not LC.accelerate_wrapper(m)
@@ -274,8 +274,8 @@ def test_outside_view_restores_the_view_after_normal_and_exceptional_exit():
 
 
 def test_auto_fallback_is_bitwise_explicit_reference_under_accelerate_bf16_autocast():
-    """Regression (PR #2 review): FP32 parameters + Accelerate BF16 autocast (the SIFT training configuration). The
-    rejected auto request used to run inside evaluation_view, i.e. without autocast, and diverged from reference."""
+    """FP32 parameters + Accelerate BF16 autocast (the SIFT training configuration): a rejected auto request runs
+    outside evaluation_view, i.e. under autocast, so it stays bitwise equal to the reference path."""
     accelerate = pytest.importorskip("accelerate")
     from types import SimpleNamespace
 

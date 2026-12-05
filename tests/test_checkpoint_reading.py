@@ -1,9 +1,9 @@
-"""READING: G-SELECT checkpoint admission checks k as a representation, not B1's protocol value 57 (owner O1b).
+"""G-SELECT checkpoint admission reads k as a representation, not as B1's protocol value 57.
 
-G-SELECT metadata stays a frozen *scientific* contract: ``qualification.qualify`` still reports a k other than 57 as
-``not_qualified``. Only the reader stops conflating k=57 (B1's protocol value) with the OCFDA *format* requirement, which
-is any 0 < k <= intermediate_size. A general (protocol-less) OCFDA format-version-1 checkpoint is read by representation:
-its support mapping, k, geometry and optional seed are all reconstruction needs.
+G-SELECT metadata is a frozen *scientific* contract: ``qualification.qualify`` requires k=57 and reports any other k as
+``not_qualified``. The reader only enforces the OCFDA *format* requirement, any 0 < k <= intermediate_size. A general
+(protocol-less) OCFDA format-version-1 checkpoint is read by representation: its support mapping, k, geometry and
+optional seed are all reconstruction needs.
 """
 
 import json
@@ -51,7 +51,7 @@ def new_checkpoint(arm="importance", unit="subset_0", split=SPLIT, custody_split
 
 
 class ProtocolKIsAValue(unittest.TestCase):
-    """(a), (b), (c): a valid G-SELECT metadata dict is read for any positive int k, and still not qualified off-contract."""
+    """A valid G-SELECT metadata dict is read for any positive int k; the G-SELECT contract qualifies only k=57."""
 
     def test_reader_admits_a_k_other_than_b1s_57(self):
         checkpoints._validate_gselect_metadata(dict(new_checkpoint(), ocfda_k=16))
@@ -75,7 +75,7 @@ class ProtocolKIsAValue(unittest.TestCase):
 
 
 class ProtocolLessOcfdaIsReadByRepresentation(unittest.TestCase):
-    """(d), (e): a general (protocol null) checkpoint round-trips; an unknown protocol string is still refused."""
+    """A general (protocol null) checkpoint round-trips; an unknown protocol string is refused."""
 
     def build(self, root: Path, protocol=None, support_seed=5, k=16):
         config = LlamaConfig(vocab_size=64, hidden_size=16, intermediate_size=64, num_hidden_layers=2,

@@ -1,5 +1,5 @@
 """CPU tests for the training loss-head selection (fine_tuning.liger_exact routing, finetune, train_arm) and the
-evaluator's decode-backend resolution. The bitwise gates run on the GPU (LIGER_PROMOTION.md)."""
+evaluator's decode-backend resolution. The bitwise gates run on the GPU."""
 
 import sys
 from collections import Counter
@@ -238,10 +238,10 @@ def test_train_rejects_conflicting_or_unknown_heads(kw):
 
 
 @pytest.mark.parametrize("argv,expected", [
-    ([], dict(loss_head="auto", use_liger_loss=False)),  # default after the promotion gates passed
+    ([], dict(loss_head="auto", use_liger_loss=False)),
     (["--loss-head", "eager"], dict(loss_head="eager", use_liger_loss=False)),
     (["--loss-head", "exact_chunked"], dict(loss_head="exact_chunked", use_liger_loss=False)),
-    (["--use-liger-loss"], dict(loss_head="liger", use_liger_loss=True)),  # finetune warns about the legacy flag
+    (["--use-liger-loss"], dict(loss_head="liger", use_liger_loss=True)),  # finetune warns about the flag
     (["--use-liger-loss", "--loss-head", "liger"], dict(loss_head="liger", use_liger_loss=True)),
 ])
 def test_gselect_cli_loss_head(argv, expected, monkeypatch):
@@ -283,8 +283,8 @@ def test_resolve_decode_backend(monkeypatch):
     from fine_tuning.gperf import compat
 
     assert resolve_decode_backend("reference", {}, 16) == ("reference", None)
-    # owner-authorized acceptance amendment: unbatched generation never executes G-PERF, so an explicit gperf request
-    # resolves to reference before any evaluator scope opens; batched explicit choices are still returned unchanged
+    # Unbatched generation never executes G-PERF, so an explicit gperf request resolves to reference before
+    # any evaluator scope opens; batched explicit choices are returned unchanged
     assert resolve_decode_backend("gperf", {"protocol": B1_PROTOCOL}, 1) == ("reference", "unbatched")
     assert resolve_decode_backend("gperf", {"protocol": B1_PROTOCOL}, 16) == ("gperf", None)
     assert resolve_decode_backend("auto", {"protocol": B1_PROTOCOL}, 16) == ("reference", "sealed_b1_protocol")
@@ -299,7 +299,7 @@ def test_resolve_decode_backend(monkeypatch):
 
 
 def test_b1_path_keeps_frozen_defaults():
-    """B1 (run_b1 -> math_experiment_tables -> train / eval_model / parallel_eval) passes neither new option, so it
+    """B1 (run_b1 -> math_experiment_tables -> train / eval_model / parallel_eval) passes neither option, so it
     trains with the stock eager Trainer and decodes with the reference path."""
     import inspect
     import pathlib
@@ -354,8 +354,8 @@ def test_real_model_loss_overrides_are_rejected():
 
 
 def test_post_import_class_level_forward_patches_are_rejected(monkeypatch):
-    """PR #3 review (r4675237653): a class-level patch made after liger_exact's import rebinds the class attribute,
-    so a guard comparing against the live class followed the patch. The snapshots must not; restoring re-qualifies."""
+    """A class-level patch made after liger_exact's import rebinds the class attribute, so a guard comparing
+    against the live class would accept it. The snapshots must not; restoring re-qualifies."""
     from transformers import LlamaConfig
     from transformers.models.llama import modeling_llama
 
@@ -387,9 +387,9 @@ def test_post_import_class_level_forward_patches_are_rejected(monkeypatch):
 
 @pytest.mark.parametrize("kind", ("over_accelerate", "accelerate_over_custom", "double_prepare"))
 def test_exact_head_stands_in_only_for_accelerates_own_wrapper(kind):
-    """main 158bc43 review: any instance forward next to an _original_forward passed as Accelerate's wrapper, so the
-    exact route (which calls model.model under accelerator.autocast()) bypassed a custom wrapper stacked on
-    Accelerate's, Accelerate's wrapper around a custom forward, or a double prepare. Only the exact chain qualifies."""
+    """Any instance forward next to an _original_forward passes as Accelerate's wrapper, so the exact route (which
+    calls model.model under accelerator.autocast()) would bypass a custom wrapper stacked on Accelerate's,
+    Accelerate's wrapper around a custom forward, or a double prepare. Only the exact chain qualifies."""
     from types import MethodType
 
     from accelerate.utils.operations import convert_outputs_to_fp32

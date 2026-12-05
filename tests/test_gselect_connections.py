@@ -1,4 +1,4 @@
-"""G-SELECT Connections that used to hold only because two modules repeated the same literal (G5a)."""
+"""G-SELECT connections: the modules share one definition instead of repeating the same literal."""
 
 import sys
 import tempfile

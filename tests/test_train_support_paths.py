@@ -1,4 +1,4 @@
-"""CPU-only regression tests for the historical B1 path and G-SELECT opt-in."""
+"""CPU-only regression tests for the B1 path and G-SELECT opt-in."""
 
 import inspect
 import sys
@@ -49,7 +49,7 @@ class TrainSupportPathTests(unittest.TestCase):
         signature = inspect.signature(train)
         self.assertIs(signature.parameters["l_intended"].default, False)
         self.assertIsNone(signature.parameters["supports"].default)
-        # corrected (owner section 3): train() carries no protocol by default; B1 is preserved because its driver
+        # train() carries no protocol by default; B1 is preserved because its driver
         # declares it (test_experiment_config.test_driver_declares_b1_for_its_ocfda_runs)
         self.assertIsNone(signature.parameters["protocol"].default)
         self.assertEqual(signature.parameters["support_seed"].default, 0)

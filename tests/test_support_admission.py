@@ -1,7 +1,7 @@
-"""R4a: support coordinates are admitted fail-closed by OCFDA construction and by the Graft artifact record/compare.
+"""Support coordinates are admitted fail-closed by OCFDA construction and by the Graft artifact record/compare.
 
 These two duties share coordinate admission only.  Set validity (bounds, duplicates, k) stays with construction, and
-G-SELECT's canonical_support keeps its own stricter JSON-int format; neither is tested or changed here.
+G-SELECT's canonical_support keeps its own stricter JSON-int format; neither is tested here.
 """
 
 import json
@@ -85,7 +85,7 @@ def test_support_coordinate_refuses(value):
 
 
 def test_artifact_refuses_non_integer_manifest_coordinates(tmp_path):
-    """A manifest coordinate stored as x + 0.5 used to be truncated back to x and accepted on load."""
+    """A manifest coordinate stored as x + 0.5 must not be truncated back to x and accepted on load."""
     model = _wrap([2, 6])
     path = str(tmp_path / "graft")
     save_graft(model, path, extra_metadata={"base_model": "test/tiny", "model_revision": "r", "training_seed": 1})

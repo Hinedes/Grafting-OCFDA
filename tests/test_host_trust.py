@@ -1,4 +1,4 @@
-"""FD host provision (limitation L1/L2): code shipped with a checkpoint or calibration cache is never executed."""
+"""FD host provision: code shipped with a checkpoint or calibration cache is never executed."""
 
 import ast
 import json
@@ -138,7 +138,7 @@ def test_host_trust_is_decided_only_by_foundation():
 
 
 def test_every_transformers_auto_loader_takes_the_foundation_trust_decision():
-    """G5b: an Auto*.from_pretrained that omits trust_remote_code falls back to transformers' default, not FD's."""
+    """An Auto*.from_pretrained that omits trust_remote_code falls back to transformers' default, not FD's."""
     bad, seen = [], 0
     for top in ("fine_tuning", "src"):
         for path in sorted((REPO / top).rglob("*.py")):

@@ -1,4 +1,4 @@
-"""Regression tests for tokenizer artifact-path resolution in finetune.save."""
+"""Tokenizer artifact-path resolution in finetune.save."""
 
 import os
 

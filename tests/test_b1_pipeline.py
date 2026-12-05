@@ -1,9 +1,8 @@
-"""Local B1 pipeline seam rehearsal.
+"""Local B1 pipeline seam tests.
 
 These tests exercise the experiment wiring (run specs, budget planning,
 evaluation progress, answer extraction, result rows, table aggregation, and
-seeded validation splits) without loading the pinned Llama model. The literal
-end-to-end execution remains the MI300X ``smoke_2batch`` phase.
+seeded validation splits) without loading the pinned Llama model.
 """
 
 import json

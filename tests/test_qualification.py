@@ -1,4 +1,4 @@
-"""PROTOCOL: G-SELECT checkpoint provenance and qualification, separate from reading (owner D2, 2026-12-04)."""
+"""G-SELECT checkpoint provenance and qualification, separate from reading."""
 
 import hashlib
 import io
@@ -33,7 +33,7 @@ def base(arm):
 
 
 def new_checkpoint(arm="importance", unit="subset_0", split=SPLIT, custody_split=SPLIT, declared=None):
-    """Metadata as train() now writes it: base fields plus finetune._gselect_metadata."""
+    """Metadata as train() writes it: base fields plus finetune._gselect_metadata."""
     if arm == "random":
         record = {"arm": "random", "support_sha256": "a" * 64, "support_manifest_sha256": "b" * 64, "seed": 7001,
                   "support_manifest_format": "h01-random-support-manifest-v1"}
@@ -47,7 +47,8 @@ def new_checkpoint(arm="importance", unit="subset_0", split=SPLIT, custody_split
 
 
 def historical():
-    """The shape _validate_gselect_metadata admits today (tests/test_train_support_paths): no split, seed, custody or TF32 record."""
+    """The shape _validate_gselect_metadata admits (tests/test_train_support_paths): no split, seed, custody or
+    TF32 record."""
     return dict(base("importance"), gselect_arm="importance", determinism={"deterministic_algorithms": True},
                 support_provenance={"arm": "importance", "support_sha256": "a" * 64})
 
@@ -55,7 +56,7 @@ def historical():
 class Separation(unittest.TestCase):
     def test_historical_metadata_stays_readable_and_is_not_qualified_by_assumption(self):
         old = historical()
-        checkpoints._validate_gselect_metadata(old)  # reading: unchanged, still admitted
+        checkpoints._validate_gselect_metadata(old)  # the read path admits it; qualification assumes nothing
         verdict = A.qualify(old)
         self.assertEqual(verdict["verdict"], "insufficient_evidence")
         self.assertEqual(verdict["mismatched"], [])
@@ -204,7 +205,7 @@ def checkpoint_files(root, aligned=True):
 
 
 class EvidenceFromFiles(unittest.TestCase):
-    """O2a: qualification tells a claim the metadata makes from a check a file settles, and never from a missing one."""
+    """Qualification tells a claim the metadata makes from a check a file settles, and never from a missing one."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()

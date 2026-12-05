@@ -249,6 +249,6 @@ def test_gate_verdict_applies_predeclared_rule() -> None:
     verdict = gate.gate_verdict(50.0, {"lora": 53.0}, 30_000_000, {"lora": 44_826_624}, None, {"lora": None})
     assert verdict["route"] == "tradeoff-paper"  # >=25% footprint advantage
     verdict = gate.gate_verdict(50.0, {"lora": 53.0}, 44_826_624, {"lora": 44_826_624}, None, {"lora": None})
-    assert verdict["route"] == "stop-peft-route"  # footprint parity is measured evidence of no rescue
+    assert verdict["route"] == "stop-peft-route"  # footprint parity
     verdict = gate.gate_verdict(50.0, {"lora": 53.0}, 0, {}, None, {})
     assert verdict["route"] == "undecided-missing-data"
