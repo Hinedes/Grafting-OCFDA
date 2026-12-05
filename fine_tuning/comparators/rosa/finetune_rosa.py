@@ -12,6 +12,7 @@ from datasets import load_dataset
 from transformers import AutoModelForCausalLM, AutoTokenizer, Trainer
 from transformers.trainer_utils import get_last_checkpoint
 from ...foundation.hosts import TRUST_REMOTE_CODE
+from ...train.tokenization import make_tokenize
 
 REPO_DIR = Path(__file__).resolve().parents[3]
 if str(REPO_DIR) not in sys.path:
@@ -203,31 +204,7 @@ def train(
     )
     tokenizer.padding_side = "left"  # Allow batched inference
 
-    def tokenize(prompt, add_eos_token=True):
-        # there's probably a way to do this with the tokenizer settings
-        # but again, gotta move fast
-        result = tokenizer(
-            prompt,
-            truncation=True,
-            max_length=cutoff_len,
-            padding=False,
-            return_tensors=None,
-        )
-        if (
-                result["input_ids"][-1] != tokenizer.eos_token_id
-                and len(result["input_ids"]) < cutoff_len
-                and add_eos_token
-        ):
-            result["input_ids"].append(tokenizer.eos_token_id)
-            if "chatglm" not in base_model:
-                result["attention_mask"].append(1)
-
-        result["labels"] = result["input_ids"].copy()
-
-        if "chatglm" in base_model:
-            return {"input_ids": result["input_ids"], "labels": result["labels"]}
-        else:
-            return result
+    tokenize = make_tokenize(tokenizer, cutoff_len, base_model)
 
     def generate_and_tokenize_prompt(data_point):
         full_prompt = generate_prompt(data_point)
