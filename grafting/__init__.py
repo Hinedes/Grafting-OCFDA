@@ -1,6 +1,6 @@
 """Public facade for the standalone Graft framework.
 
-The implementation remains under ``fine_tuning``; this package only re-exports
+The implementation lives under ``fine_tuning``; this package only re-exports
 the stable API and the ``grafting`` CLI entry point.
 """
 
