@@ -33,7 +33,9 @@ import time
 import torch
 import torch.nn.functional as F
 
-ROOT = "/path/to/data/grafting-resume/resume-stage/droplet"
+ROOT = os.environ.get("G0_ROOT")
+if not ROOT:
+    raise SystemExit("G0_ROOT must be set to the G0 data root")
 POSTHOC = os.path.join(ROOT, "b1-logs", "posthoc")
 sys.path.insert(0, ROOT)
 sys.path.insert(0, POSTHOC)
