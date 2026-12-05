@@ -101,7 +101,7 @@ def load_checkpoint(
     adapter_name = metadata.get("adapter_name")
     method = metadata.get("method", adapter_name)
     if adapter_name == "ocfda" and metadata.get("protocol") not in {None, B1_PROTOCOL, GSELECT_PROTOCOL}:
-        raise RuntimeError("OCFDA checkpoints require B1 or H01 protocol metadata")
+        raise RuntimeError("OCFDA checkpoints require B1 or G-SELECT protocol metadata")
     _validate_b1_provenance(metadata, checkpoint_dir, base_model)
     base_model = base_model or metadata.get("base_model")
     if not base_model:

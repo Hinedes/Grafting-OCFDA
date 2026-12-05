@@ -1,4 +1,4 @@
-"""PROTOCOL: H01 checkpoint provenance and qualification, separate from reading (owner D2, 2026-12-04)."""
+"""PROTOCOL: G-SELECT checkpoint provenance and qualification, separate from reading (owner D2, 2026-12-04)."""
 
 import hashlib
 import io
@@ -25,7 +25,7 @@ DETERMINISM = {"deterministic_algorithms": True, "warn_only": False, "cuda_matmu
 
 
 def base(arm):
-    """What every OCFDA run's metadata carries (finetune.train), for an H01 run of ``arm``."""
+    """What every OCFDA run's metadata carries (finetune.train), for a G-SELECT run of ``arm``."""
     return {"protocol": "H01-GSELECT", "method": f"h01-{arm}", "training_seed": 1, "bf16": True, "geometry": "aligned",
             "ocfda_k": 57, "support_sha256": "a" * 64, "target_modules": ["gate_proj", "up_proj", "down_proj"],
             "support_source": "explicit", "support_seed": None, "l_intended": True, "optimizer_name": "adamw",
@@ -33,7 +33,7 @@ def base(arm):
 
 
 def new_checkpoint(arm="importance", unit="subset_0", split=SPLIT, custody_split=SPLIT, declared=None):
-    """Metadata as train() now writes it: base fields plus finetune._h01_metadata."""
+    """Metadata as train() now writes it: base fields plus finetune._gselect_metadata."""
     if arm == "random":
         record = {"arm": "random", "support_sha256": "a" * 64, "support_manifest_sha256": "b" * 64, "seed": 7001,
                   "support_manifest_format": "h01-random-support-manifest-v1"}
@@ -47,7 +47,7 @@ def new_checkpoint(arm="importance", unit="subset_0", split=SPLIT, custody_split
 
 
 def historical():
-    """The shape _validate_h01_metadata admits today (tests/test_train_support_paths): no split, seed, custody or TF32 record."""
+    """The shape _validate_gselect_metadata admits today (tests/test_train_support_paths): no split, seed, custody or TF32 record."""
     return dict(base("importance"), gselect_arm="importance", determinism={"deterministic_algorithms": True},
                 support_provenance={"arm": "importance", "support_sha256": "a" * 64})
 
@@ -102,7 +102,7 @@ class Qualification(unittest.TestCase):
     def test_the_split_is_judged_against_the_declared_contract_and_against_custody(self):
         other = split_identity(range(200), 200, 7)
         meta = new_checkpoint("random", split=other)
-        self.assertEqual(A.qualify(meta)["verdict"], "not_qualified")  # H01 declares 120/42
+        self.assertEqual(A.qualify(meta)["verdict"], "not_qualified")  # G-SELECT declares 120/42
         self.assertEqual(A.qualify(meta, dict(A.GSELECT_CONTRACT, validation_split=(200, 7)))["verdict"], "qualified")
         broken = new_checkpoint(split=SPLIT, custody_split=other)
         units = dict(A.GSELECT_CONTRACT, admissible_units=["subset_0"])
@@ -130,7 +130,7 @@ class Qualification(unittest.TestCase):
         self.assertEqual(json.loads(out.getvalue())["verdict"], "insufficient_evidence")
 
 
-SHAPE = dict(num_layers=1, hidden_size=8, intermediate_size=64)  # k=57 of 64: the H01 contract's k, cheap to build
+SHAPE = dict(num_layers=1, hidden_size=8, intermediate_size=64)  # k=57 of 64: the G-SELECT contract's k, cheap to build
 K = 57
 
 

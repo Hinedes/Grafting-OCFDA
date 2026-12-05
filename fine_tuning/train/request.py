@@ -5,7 +5,7 @@ each resolved choice with its source, refuses contradictions, runs the ordinary 
 (``graft_train.train_graft``) and stores the resolution with the artifact.
 
 Sources of a setting: "explicit" (the caller), "default" (this contract's operational default), "detected" (the local
-environment), "fallback" (a policy admitted a substitute). Declared scientific protocols (B1, H01) are not served here:
+environment), "fallback" (a policy admitted a substitute). Declared scientific protocols (B1, G-SELECT) are not served here:
 they keep their own entry points and contracts.
 
 Established, non-experimental mechanisms only: supports are OCFDA's seeded draw (or explicit supports the caller

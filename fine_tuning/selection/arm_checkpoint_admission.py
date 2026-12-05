@@ -1,4 +1,4 @@
-"""H01-GSELECT checkpoint admission: the arm, custody and support fields the loader enforces (G-SELECT's rules)."""
+"""G-SELECT checkpoint admission: the arm, custody and support fields the loader enforces."""
 
 from __future__ import annotations
 
@@ -42,7 +42,7 @@ def _validate_gselect_metadata(metadata: dict[str, Any]) -> None:
         or metadata.get("bf16") is not True
         or not isinstance(metadata.get("training_seed"), int)
     ):
-        raise RuntimeError("H01 checkpoint OCFDA metadata does not match the frozen protocol")
+        raise RuntimeError("G-SELECT checkpoint OCFDA metadata does not match the frozen protocol")
 
 
 def _verify_gselect_support_hash(model: Any, metadata: dict[str, Any]) -> None:
@@ -51,7 +51,7 @@ def _verify_gselect_support_hash(model: Any, metadata: dict[str, Any]) -> None:
     if layers is None:
         layers = getattr(getattr(body, "decoder", None), "layers", None)
     if layers is None:
-        raise RuntimeError("cannot resolve model layers for H01 support verification")
+        raise RuntimeError("cannot resolve model layers for G-SELECT support verification")
     payload = canonical_support(
         model.ocfda_supports,
         num_layers=len(layers),
@@ -63,6 +63,6 @@ def _verify_gselect_support_hash(model: Any, metadata: dict[str, Any]) -> None:
     actual = support_sha256(payload)
     if actual != metadata.get("support_sha256"):
         raise RuntimeError(
-            f"H01 support hash mismatch: metadata={metadata.get('support_sha256')} "
+            f"G-SELECT support hash mismatch: metadata={metadata.get('support_sha256')} "
             f"reconstructed={actual}"
         )

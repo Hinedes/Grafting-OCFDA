@@ -1,4 +1,4 @@
-"""H01 importance scorer: S2 gradient norms over trainable channel groups.
+"""G-SELECT importance scorer: S2 gradient norms over trainable channel groups.
 
 The scorer runs on the frozen host model, without attaching OCFDA. At zero Graft
 correction the gradient with respect to a channel's OCFDA delta group equals the
@@ -216,7 +216,7 @@ def score_batches(
 
     scores = _norms(acc, num_layers)
     if not torch.isfinite(scores).all():
-        raise RuntimeError("non-finite H01 scores")
+        raise RuntimeError("non-finite G-SELECT scores")
     retained: dict = {}
     if callable(retain_channels):  # chosen from this pass's own scores, before the accumulator is freed
         retain_channels = retain_channels(scores)
@@ -248,13 +248,13 @@ def select_supports(
     """Select per-layer top-k channels with a deterministic lowest-index tie-break."""
 
     if geometry != "aligned":
-        raise ValueError("H01 support selection is aligned-only")
+        raise ValueError("G-SELECT support selection is aligned-only")
     if tuple(scores.shape) != (num_layers, intermediate_size):
         raise ValueError(
             f"scores shape {tuple(scores.shape)} != {(num_layers, intermediate_size)}"
         )
     if not torch.isfinite(scores).all():
-        raise ValueError("H01 scores contain non-finite values; refusing to rank supports")
+        raise ValueError("G-SELECT scores contain non-finite values; refusing to rank supports")
     if not 0 < k <= intermediate_size:
         raise ValueError(f"k must be in (0, {intermediate_size}], got {k}")
     scores_cpu = scores.detach().to("cpu")

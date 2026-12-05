@@ -1,4 +1,4 @@
-"""CPU-only check that the H01 scorer matches real OCFDA delta gradients.
+"""CPU-only check that the G-SELECT scorer matches real OCFDA delta gradients.
 
 A tiny randomly initialised Llama is used. At zero Graft correction, the
 autograd gradient of OCFDA's graft_delta parameters must equal the matching

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""H01 importance-scoring CLI.
+"""G-SELECT importance-scoring CLI.
 
 Scores a calibration pool with the frozen host model, selects 57 aligned
 channels per layer, and writes scores, support, and a hashed manifest.

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""H01 training CLI: explicit supports and L-intended objective.
+"""G-SELECT training CLI: explicit supports and L-intended objective.
 
 Thin wrapper around ``fine_tuning.finetune.train``. The historical B1 path is
-unchanged; this entry point opts into the H01 protocol and metadata.
+unchanged; this entry point opts into the G-SELECT protocol and metadata.
 """
 
 from __future__ import annotations

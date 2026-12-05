@@ -17,7 +17,7 @@ class ArmVocabulary(unittest.TestCase):
 
 
 class ValidationSplit(unittest.TestCase):
-    """The calibration pool must exclude exactly the validation split an H01 training run holds out."""
+    """The calibration pool must exclude exactly the validation split a G-SELECT training run holds out."""
 
     def test_calibration_excludes_the_split_the_training_cli_uses_by_default(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -36,7 +36,7 @@ class ValidationSplit(unittest.TestCase):
 
 
 class CheckpointProvenance(unittest.TestCase):
-    """TRAIN writes the H01 metadata PROTOCOL qualifies; both name the same metadata file."""
+    """TRAIN writes the G-SELECT metadata PROTOCOL qualifies; both name the same metadata file."""
 
     def test_protocol_reads_the_file_train_writes(self):
         from fine_tuning.selection import qualification

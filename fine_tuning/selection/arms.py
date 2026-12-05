@@ -156,7 +156,7 @@ def check_record(arm: str, record: Any) -> None:
             and set(CUSTODY_KEYS) <= set(calibration) and isinstance(calibration["validation"], Mapping) \
             and {"size", "split_seed", "indices_sha256"} <= set(calibration["validation"])
     if not ok:
-        raise ValueError(f"H01-GSELECT requires a complete support provenance record for the {arm!r} arm")
+        raise ValueError(f"G-SELECT requires a complete support provenance record for the {arm!r} arm")
 
 
 def load_support_with_provenance(arm: str, support_json: str | Path, support_manifest: str | Path,

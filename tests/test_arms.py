@@ -340,7 +340,7 @@ class TrainingDeterminismAndArmValidation(unittest.TestCase):
                  ("complete support provenance", dict(method_name="h01-importance", gselect_arm="importance",
                                                       support_provenance={"arm": "importance",
                                                                           "support_sha256": "a" * 64})),
-                 # G6b: what H01 checkpoint admission requires at load is required before training
+                 # G6b: what G-SELECT checkpoint admission requires at load is required before training
                  ("ocfda_geometry='aligned' and bf16=True", dict(ocfda_geometry="spread")),
                  ("ocfda_geometry='aligned' and bf16=True", dict(bf16=False))]
         for pattern, override in cases:

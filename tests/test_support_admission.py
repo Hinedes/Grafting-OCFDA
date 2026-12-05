@@ -1,7 +1,7 @@
 """R4a: support coordinates are admitted fail-closed by OCFDA construction and by the Graft artifact record/compare.
 
 These two duties share coordinate admission only.  Set validity (bounds, duplicates, k) stays with construction, and
-H01's canonical_support keeps its own stricter JSON-int format; neither is tested or changed here.
+G-SELECT's canonical_support keeps its own stricter JSON-int format; neither is tested or changed here.
 """
 
 import json

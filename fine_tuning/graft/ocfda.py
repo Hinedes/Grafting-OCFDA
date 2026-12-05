@@ -157,7 +157,7 @@ class OCFDALinear(nn.Module):
         )
         self.graft_delta._ocfda_owned = True
         self.graft_enabled = True
-        # Measured in H01, 20 steps: -25.9 ms/step under Liger FLCE,
+        # Measured in G-SELECT, 20 steps: -25.9 ms/step under Liger FLCE,
         # +77 ms/step under eager CE. Default stays on the exact path.
         self.fast_path = bool(fast_path)
 

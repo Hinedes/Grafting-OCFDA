@@ -1,7 +1,7 @@
-"""Opt-in Liger fused linear cross-entropy for H01 training.
+"""Opt-in Liger fused linear cross-entropy for G-SELECT training.
 
 This is a numerical protocol change, not a bitwise replacement. Measured on
-H01 (Llama-3.2-1B, OCFDA k=57, B=16, T=256, 128 Math17K records):
+G-SELECT (Llama-3.2-1B, OCFDA k=57, B=16, T=256, 128 Math17K records):
 
 - 0.326 s/step vs 0.971 s/step for eager HF cross-entropy (2.98x)
 - 8.77 GiB vs 17.47 GiB peak reserved (49.8% less)

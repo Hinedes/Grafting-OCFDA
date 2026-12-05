@@ -1,4 +1,4 @@
-"""CPU-only regression tests for the historical B1 path and H01 opt-in."""
+"""CPU-only regression tests for the historical B1 path and G-SELECT opt-in."""
 
 import inspect
 import sys

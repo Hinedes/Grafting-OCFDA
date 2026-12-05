@@ -1,4 +1,4 @@
-"""CPU-only check: H01 calibration encoding matches the real finetune.train() pipeline.
+"""CPU-only check: G-SELECT calibration encoding matches the real finetune.train() pipeline.
 
 train() runs for real on a tiny random Llama, saved to a temp dir (no pretrained
 weights), with the Llama-3.2-1B tokenizer from the local HF cache. Only Trainer is
@@ -321,7 +321,7 @@ class TrainPipelineTests(unittest.TestCase):
         self.assertEqual(metadata["validation_split"], split_identity([], 0, 42))
         self.assertEqual(metadata["admissible_calibration_units"], ["pool"])
         self.assertEqual(metadata["support_provenance"]["calibration"]["unit"], "pool")
-        # incomplete H01 metadata is refused before anything is written
+        # incomplete G-SELECT metadata is refused before anything is written
         bad = Path(self.tmp.name) / "refused"
         drop = lambda *a: {k: v for k, v in real(*a).items() if k != "validation_split"}  # noqa: E731
         real = finetune._gselect_metadata

@@ -1,4 +1,4 @@
-"""CPU-only tests for the H01 scorer hooks, accumulation, and selection."""
+"""CPU-only tests for the G-SELECT scorer hooks, accumulation, and selection."""
 
 import sys
 import tempfile

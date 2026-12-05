@@ -1,20 +1,20 @@
-"""H01-GSELECT checkpoints: provenance and scientific qualification, kept apart from reading.
+"""G-SELECT checkpoints: provenance and scientific qualification, kept apart from reading.
 
 Three responsibilities (owner D2, 2026-12-04):
-  reading        ``fine_tuning.train.checkpoints.load_checkpoint``. Unchanged here; its existing H01 admission
-                 (``_validate_h01_metadata``) is not widened, so no historical checkpoint is newly refused.
+  reading        ``fine_tuning.train.checkpoints.load_checkpoint``. Unchanged here; its existing G-SELECT admission
+                 (``_validate_gselect_metadata``) is not widened, so no historical checkpoint is newly refused.
   provenance     ``provenance_report``: which provenance a checkpoint's metadata actually carries. A field that is not
                  there is reported as missing; it is never filled in or assumed.
   qualification  ``qualify``: whether that evidence satisfies one declared scientific contract. Missing evidence or a
                  criterion the contract does not declare gives ``insufficient_evidence``, never ``qualified``.
-New checkpoints: ``train()`` refuses to write H01 metadata that lacks a field of ``required_fields`` (missing_required).
+New checkpoints: ``train()`` refuses to write G-SELECT metadata that lacks a field of ``required_fields`` (missing_required).
 
 Evidence (owner O2a): every field qualification reads is a claim the training process wrote. ``qualify(..., files=...)``
 names the files that can settle those claims independently (``FILES``; see ``EVIDENCE`` for which check covers which
 field), and every report then carries ``evidence``: ``verified`` when a file check ran and agreed, ``declared`` when the
 field is metadata only or a file check disagreed (a disagreement is also a mismatch), ``missing`` when the field is
 absent. A contract may declare ``require_verified``: a field that must be verified rather than declared, otherwise the
-verdict is ``insufficient_evidence`` and the field is listed under ``unverified``. ``H01_CONTRACT`` declares none.
+verdict is ``insufficient_evidence`` and the field is listed under ``unverified``. ``GSELECT_CONTRACT`` declares none.
 No model, tokenizer or GPU is loaded by qualification; ``scores_verified`` is the one check that reads tensors (a CPU
 ``scores.pt``), and the checkpoint check reads only the stored support index buffers.
 
@@ -35,7 +35,7 @@ from .constants import GSELECT_PROTOCOL, GSELECT_VAL_SET_SIZE, GSELECT_VAL_SPLIT
 
 METADATA_NAME = "supertuning_config.json"  # fine_tuning.train.checkpoints.METADATA_NAME
 
-# The contract the frozen H01 admission encodes today. k=57 is that historical protocol's value (it is B1's k); another
+# The contract the frozen G-SELECT admission encodes today. k=57 is that historical protocol's value (it is B1's k); another
 # contract declares its own. Admissible calibration units are not declared by this contract: an experiment declares
 # them (owner D1), so a contract without them cannot qualify a scored checkpoint.
 GSELECT_CONTRACT: dict[str, Any] = {"protocol": GSELECT_PROTOCOL, "validation_split": (GSELECT_VAL_SET_SIZE, GSELECT_VAL_SPLIT_SEED),
@@ -379,7 +379,7 @@ def qualify(metadata: Mapping[str, Any], contract: Mapping[str, Any] = GSELECT_C
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="Provenance report and qualification of an H01 checkpoint's metadata.")
+    parser = argparse.ArgumentParser(description="Provenance report and qualification of a G-SELECT checkpoint's metadata.")
     parser.add_argument("checkpoint_dir")
     parser.add_argument("--split", nargs=2, type=int, metavar=("SIZE", "SEED"),
                         default=list(GSELECT_CONTRACT["validation_split"]))

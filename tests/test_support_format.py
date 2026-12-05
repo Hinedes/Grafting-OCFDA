@@ -1,4 +1,4 @@
-"""CPU-only tests for H01 support serialization and validation."""
+"""CPU-only tests for G-SELECT support serialization and validation."""
 
 import json
 import sys

@@ -1,6 +1,6 @@
-"""READING: H01 checkpoint admission checks k as a representation, not B1's protocol value 57 (owner O1b).
+"""READING: G-SELECT checkpoint admission checks k as a representation, not B1's protocol value 57 (owner O1b).
 
-H01 metadata stays a frozen *scientific* contract: ``qualification.qualify`` still reports a k other than 57 as
+G-SELECT metadata stays a frozen *scientific* contract: ``qualification.qualify`` still reports a k other than 57 as
 ``not_qualified``. Only the reader stops conflating k=57 (B1's protocol value) with the OCFDA *format* requirement, which
 is any 0 < k <= intermediate_size. A general (protocol-less) OCFDA format-version-1 checkpoint is read by representation:
 its support mapping, k, geometry and optional seed are all reconstruction needs.
@@ -31,7 +31,7 @@ DETERMINISM = {"deterministic_algorithms": True, "warn_only": False, "cuda_matmu
 
 
 def base(arm):
-    """What every OCFDA run's metadata carries (finetune.train), for an H01 run of ``arm``."""
+    """What every OCFDA run's metadata carries (finetune.train), for a G-SELECT run of ``arm``."""
 
     return {"protocol": "H01-GSELECT", "method": f"h01-{arm}", "training_seed": 1, "bf16": True, "geometry": "aligned",
             "ocfda_k": 57, "support_sha256": "a" * 64, "target_modules": ["gate_proj", "up_proj", "down_proj"],
@@ -40,7 +40,7 @@ def base(arm):
 
 
 def new_checkpoint(arm="importance", unit="subset_0", split=SPLIT, custody_split=SPLIT, declared=None):
-    """Metadata as train() writes it: base fields plus finetune._h01_metadata."""
+    """Metadata as train() writes it: base fields plus finetune._gselect_metadata."""
 
     record = {"arm": arm, "support_sha256": "a" * 64, "support_manifest_sha256": "b" * 64,
               "support_manifest_format": "h01-score-manifest-v1", "scores_sha256": "c" * 64,
@@ -51,7 +51,7 @@ def new_checkpoint(arm="importance", unit="subset_0", split=SPLIT, custody_split
 
 
 class ProtocolKIsAValue(unittest.TestCase):
-    """(a), (b), (c): a valid H01 metadata dict is read for any positive int k, and still not qualified off-contract."""
+    """(a), (b), (c): a valid G-SELECT metadata dict is read for any positive int k, and still not qualified off-contract."""
 
     def test_reader_admits_a_k_other_than_b1s_57(self):
         checkpoints._validate_gselect_metadata(dict(new_checkpoint(), ocfda_k=16))
@@ -60,7 +60,7 @@ class ProtocolKIsAValue(unittest.TestCase):
     def test_reader_refuses_k_that_is_not_a_positive_int(self):
         for k in (0, -1, "57", True, None):
             with self.subTest(k=k):
-                with self.assertRaisesRegex(RuntimeError, "H01 checkpoint OCFDA metadata"):
+                with self.assertRaisesRegex(RuntimeError, "G-SELECT checkpoint OCFDA metadata"):
                     checkpoints._validate_gselect_metadata(dict(new_checkpoint(), ocfda_k=k))
 
     def test_k16_metadata_is_still_not_qualified_by_the_gselect_contract(self):
@@ -120,7 +120,7 @@ class ProtocolLessOcfdaIsReadByRepresentation(unittest.TestCase):
                 {"format_version": 1, "adapter_name": "ocfda", "protocol": "SOMETHING-ELSE"}), encoding="utf-8")
             with mock.patch.object(checkpoints, "AutoTokenizer") as tokenizer:
                 tokenizer.from_pretrained.return_value = mock.MagicMock()
-                with self.assertRaisesRegex(RuntimeError, "OCFDA checkpoints require B1 or H01 protocol metadata"):
+                with self.assertRaisesRegex(RuntimeError, "OCFDA checkpoints require B1 or G-SELECT protocol metadata"):
                     checkpoints.load_checkpoint(str(root), dtype="fp32", device_map=None)
 
 

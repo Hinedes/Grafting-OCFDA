@@ -1,4 +1,4 @@
-"""H01 support serialization, validation, hashing, and deterministic index mapping.
+"""G-SELECT support serialization, validation, hashing, and deterministic index mapping.
 
 Pure Python. No torch import, so the support layer can be tested on a CPU-only
 host without the training stack.

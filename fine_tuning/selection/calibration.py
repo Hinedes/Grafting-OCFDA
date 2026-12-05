@@ -33,7 +33,7 @@ SUBSETS = 6
 SUBSET_SIZE = 170
 DIAGNOSTIC_SIZE = 512
 RESERVE_SIZE = POOL_SIZE - SUBSETS * SUBSET_SIZE - DIAGNOSTIC_SIZE  # 4 = (1536 - 512) mod 6
-VAL_SET_SIZE = GSELECT_VAL_SET_SIZE  # train()'s H01 validation split, which the pool must exclude
+VAL_SET_SIZE = GSELECT_VAL_SET_SIZE  # train()'s G-SELECT validation split, which the pool must exclude
 VAL_SPLIT_SEED = GSELECT_VAL_SPLIT_SEED
 NCURVE_SIZES = (25, 50, 100, 200, 400)
 NCURVE_DRAWS = 5
@@ -100,7 +100,7 @@ def manifest_split(manifest: Mapping[str, Any]) -> dict[str, Any]:
 def build_manifest(train_data: str = DEFAULT_TRAIN_DATA, dataset_dir: str = DEFAULT_DATASET_DIR,
                    validation_indices: Iterable[int] | None = None, val_set_size: int = VAL_SET_SIZE,
                    val_split_seed: int = VAL_SPLIT_SEED) -> dict[str, Any]:
-    """The split defaults to H01's declared 120/42; another protocol passes the split it declares."""
+    """The split defaults to G-SELECT's declared 120/42; another protocol passes the split it declares."""
 
     raw = Path(train_data).read_bytes()
     records = json.loads(raw)

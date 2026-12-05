@@ -30,7 +30,7 @@ def _gselect_validation_split(dataset: Any, data_path: str, val_set_size: int, v
 
 def _gselect_metadata(gselect_arm: str, support_provenance: Mapping[str, Any], determinism: Mapping[str, Any],
                   validation_split: Mapping[str, Any], admissible_calibration_units: Optional[list]) -> dict:
-    """The H01-specific part of checkpoint metadata (the rest is shared with every OCFDA run)."""
+    """The G-SELECT-specific part of checkpoint metadata (the rest is shared with every OCFDA run)."""
 
     return {"gselect_arm": gselect_arm, "support_provenance": dict(support_provenance),
             "determinism": dict(determinism), "validation_split": dict(validation_split),

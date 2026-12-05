@@ -1,4 +1,4 @@
-"""CPU-only tests for the H01 L-intended objective and library loss path."""
+"""CPU-only tests for the G-SELECT L-intended objective and library loss path."""
 
 import sys
 import tempfile

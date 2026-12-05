@@ -1,4 +1,4 @@
-"""H01 objective: prompt encoding and L-intended label masking.
+"""G-SELECT objective: prompt encoding and L-intended label masking.
 
 The prompt format and tokenization copy the historical ``finetune.py`` path so
 the scorer sees the same sequences as training. The only objective change is
@@ -101,7 +101,7 @@ def encode_calibration_examples(
 ) -> list[dict[str, Any]]:
     """Tokenize examples exactly as the historical full-sequence path.
 
-    ``train_on_inputs`` is True for H01: labels include the prompt and the
+    ``train_on_inputs`` is True for G-SELECT: labels include the prompt and the
     response. The first real label is masked later, after padding, by
     :class:`LIntendedCollator`.
     """

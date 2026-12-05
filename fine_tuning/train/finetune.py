@@ -157,10 +157,10 @@ def train(
         random_indices=False,
         mask_choice=None,
 
-        # H01 opt-in params (defaults preserve the historical B1 path)
+        # G-SELECT opt-in params (defaults preserve the historical B1 path)
         supports: Optional[Mapping[str, Mapping[str, Iterable[int]]]] = None,
         l_intended: bool = False,
-        protocol: Optional[str] = None,  # a declared scientific protocol (B1-OCFDA, H01-GSELECT); none by default
+        protocol: Optional[str] = None,  # a declared scientific protocol (B1-OCFDA, G-SELECT); none by default
         use_liger_loss: bool = False,
         liger_chunk_mem_const: int = 8,
         ocfda_fast_path: bool = False,
@@ -178,23 +178,23 @@ def train(
         raise ValueError(f"unknown protocol {protocol!r}")
     if protocol == "H01-GSELECT":
         if adapter_name != "ocfda":
-            raise ValueError("H01-GSELECT requires adapter_name='ocfda'")
+            raise ValueError("G-SELECT requires adapter_name='ocfda'")
         if supports is None:
-            raise ValueError("H01-GSELECT requires explicit supports")
+            raise ValueError("G-SELECT requires explicit supports")
         if not l_intended:
-            raise ValueError("H01-GSELECT requires l_intended=True")
+            raise ValueError("G-SELECT requires l_intended=True")
         if support_seed is not None:
-            raise ValueError("H01-GSELECT requires support_seed=None")
+            raise ValueError("G-SELECT requires support_seed=None")
         if gselect_arm not in GSELECT_ARMS:
-            raise ValueError(f"H01-GSELECT requires gselect_arm in {GSELECT_ARMS}, got {gselect_arm!r}")
+            raise ValueError(f"G-SELECT requires gselect_arm in {GSELECT_ARMS}, got {gselect_arm!r}")
         if method_name != f"h01-{gselect_arm}":
-            raise ValueError(f"H01-GSELECT arm {gselect_arm!r} requires method_name='h01-{gselect_arm}'")
+            raise ValueError(f"G-SELECT arm {gselect_arm!r} requires method_name='h01-{gselect_arm}'")
         if not isinstance(support_provenance, Mapping) or support_provenance.get("arm") != gselect_arm \
                 or not support_provenance.get("support_sha256"):
-            raise ValueError("H01-GSELECT requires support provenance for the declared arm")
+            raise ValueError("G-SELECT requires support provenance for the declared arm")
         check_gselect_record(gselect_arm, support_provenance)
-        if ocfda_geometry != "aligned" or bf16 is not True:  # what H01 checkpoint admission requires at load
-            raise ValueError("H01-GSELECT requires ocfda_geometry='aligned' and bf16=True")
+        if ocfda_geometry != "aligned" or bf16 is not True:  # what G-SELECT checkpoint admission requires at load
+            raise ValueError("G-SELECT requires ocfda_geometry='aligned' and bf16=True")
         if admissible_calibration_units is not None:  # SELECT verified custody; admissibility is the experiment's
             admissible_calibration_units = sorted(str(u) for u in admissible_calibration_units)
             unit = (support_provenance.get("calibration") or {}).get("unit")
@@ -772,7 +772,7 @@ def train(
                                           admissible_calibration_units))
             missing = gselect_missing_required(metadata)
             if missing:  # a new checkpoint carries the provenance its declared protocol requires
-                raise RuntimeError(f"H01-GSELECT checkpoint metadata lacks required provenance: {missing}")
+                raise RuntimeError(f"G-SELECT checkpoint metadata lacks required provenance: {missing}")
         if adapter_name == "ocfda":
             save_graft(model, output_dir, extra_metadata=metadata, legacy_checkpoint=True)
         else:

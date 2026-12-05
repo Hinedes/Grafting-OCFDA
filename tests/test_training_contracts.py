@@ -1,4 +1,4 @@
-"""CPU tests: B1/H01 training requirements belong to the declared protocol's contract, not to train()."""
+"""CPU tests: B1/G-SELECT training requirements belong to the declared protocol's contract, not to train()."""
 
 import json
 import sys
